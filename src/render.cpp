@@ -67,11 +67,12 @@ static Off& off(u32 at, u32 w, u32 h) {
 }
 static int texture(u32 at, u32 w, u32 h, u32 format, u32 levels) {
     for (Off& o : gOff) if (o.good && o.at == at && o.w == w && o.h == h) return o.id;
-    if (format > 13 || w < 8 || h < 8) { printf("DROP texture %x %d %d %d\n", at, w, h, format); return -1; }
+    if (format > 13 || !w || !h) { static int said; if (said++ < 20) printf("DROP texture %x %d %d %d\n", at, w, h, format); return -1; }
+    const u32 nw = w, nh = h; if (w < 8) w = 8; if (h < 8) h = 8; // (a narrow one is the corner of a tile: it is made as wide as the tile)
     while (levels > 1 && ((w >> (levels - 1)) < 8 || (h >> (levels - 1)) < 8)) levels--;
     u32 size = 0; for (u32 l = 0; l < levels; l++) size += (w >> l) * (h >> l) * kBits[format] / 8;
     const u8* p = physical(at); if (!p || !physical(at + size - 1)) { printf("DROP tex at %x %dx%d f%d\n", at, w, h, format); return -1; }
-    u64 key = (u64)at << 32 | (u64)(w / 8) << 20 | (h / 8) << 8 | format << 4 | (gTextHd && format == 11) << 3 | levels; auto it = gTextures.find(key);
+    u64 key = (u64)at << 32 | (u64)(nw < 8 ? 512 + nw : w / 8) << 20 | (nh < 8 ? 512 + nh : h / 8) << 8 | format << 4 | (gTextHd && format == 11) << 3 | levels; auto it = gTextures.find(key);
     if (it != gTextures.end()) {
         Texture& t = it->second; t.seen = gFrame; if (t.big) t.big->seen = gFrame; if (t.checked == gTouch || !touchedSince(at, size, t.checked)) { t.checked = gTouch; return t.id; }
         t.checked = gTouch; gHashed += size; u64 x = hash(p, size, 1); if (x == t.hash) return t.id; t.hash = x;
@@ -83,7 +84,8 @@ static int texture(u32 at, u32 w, u32 h, u32 format, u32 levels) {
         auto b = gBig.find(bk); if (b != gBig.end()) { if (t.id >= 0) devDrop(t.id); t.big = &b->second; t.bigKey = bk; t.big->refs++; t.big->seen = gFrame; return t.id = t.big->id; }
     }
     bool hd = false; if (gTextHd) if (const u8* q = textAtlas(p, w, h, format)) { t.id = devAlpha(t.id, w * 4, h * 4, 1, q, false); hd = true; }
-    if (hd) ; else if (format == 8 || format == 11) t.id = devAlpha(t.id, w, h, levels, p, format == 11);
+    if (nw != w || nh != h) { static std::vector<u32> a, b; a.resize(w * h); b.resize(w * h); decodeTexture(p, format, w, h, a.data()); for (u32 y = 0; y < h; y++) for (u32 x = 0; x < w; x++) b[y * w + x] = a[(y * nh / h) * w + x * nw / w]; const u32* q[1] = {b.data()}; t.id = devTexture(t.id, w, h, 1, q); }
+    else if (hd) ; else if (format == 8 || format == 11) t.id = devAlpha(t.id, w, h, levels, p, format == 11);
     else {
         static std::vector<u32> px[8]; const u32* q[8];
         for (u32 l = 0; l < levels; l++) { px[l].resize((w >> l) * (h >> l)); decodeTexture(p, format, w >> l, h >> l, px[l].data()); p += (w >> l) * (h >> l) * kBits[format] / 8; q[l] = px[l].data(); }
@@ -118,12 +120,21 @@ void renderProgram(const u8* d, u32 size) {
     if (v[1] > 512 || v[3] > 128 || at + v[0] + v[1] * 4 > size || at + v[2] + v[3] * 8 > size) return; Known* k = new Known(); k->words = v[1]; k->swizzles = v[3];
     memcpy(k->s.code, d + at + v[0], v[1] * 4); for (u32 i = 0; i < v[3]; i++) memcpy(&k->s.swizzle[i], d + at + v[2] + i * 8, 4); k->id = (u32)hash(k->s.swizzle, v[3] * 4, hash(k->s.code, v[1] * 4, 7)) | 1; gKnown.push_back(k);
 }
-u32 lightOfVertex(u32 k) { if (!(k & 1)) return 0; return 0x11 | ((k & 0xF00000) || (k >> 1 & 7) > 1 ? 0x100006 : 2) | (k & 0x20) | (k & 0x20 ? k & 0x800 : 0); } // (two lights, or four with a reach)
-u32 lightOfFragment(u32 k) { if (!(k & 1)) return 0; const bool each = (k & 0x810) == 0x10 || k & 0x2000000; const u32 n = k & 0x20 ? 2 : !each ? 0 : (k >> 1 & 7) < 2 ? 2 : 6; return (k & 0x1F000FF1) | n; }
+void renderProgramWords(const u32* code, u32 words, const u32* swizzle, u32 swizzles) {
+    Known* k = new Known(); k->words = words; k->swizzles = swizzles; memcpy(k->s.code, code, words * 4); memcpy(k->s.swizzle, swizzle, swizzles * 4); k->id = (u32)hash(k->s.swizzle, swizzles * 4, hash(k->s.code, words * 4, 7)) | 1;
+    for (Known* o : gKnown) if (o->id == k->id) { delete k; return; } gKnown.push_back(k);
+}
+u32 lightOfVertex(u32 k) { if (!(k & 1)) return 0; return 0x11 | ((k & 0xF00000) || (k >> 1 & 7) > 1 ? 0x100006 : 2) | (k & 0x20) | (k & 0x20 ? k & 0x800 : k & 0x20000000); } // (two lights, or four with a reach)
+u32 lightOfFragment(u32 k) { if (!(k & 1)) return 0; const bool each = (k & 0x810) == 0x10 || k & 0x2000000; const u32 n = k & 0x20 ? 2 : !each ? 0 : (k >> 1 & 7) < 2 ? 2 : 6; return (k & 0x3F000FF1) | n; }
 void vertexKey(Recipe& q) {
     if (!q.code) { // the one that the GPU has: what is behind its end may be from another
         PicaShader& s = gPica.vs; static u32 id; static const PicaShader* code = &gPica.vs; if (s.dirty || !id) { s.dirty = false; id = 0; for (Known* k : gKnown) if (!memcmp(s.code, k->s.code, k->words * 4) && !memcmp(s.swizzle, k->s.swizzle, k->swizzles * 4)) { id = k->id; code = &k->s; break; }
-            if (!id) { id = (u32)hash(s.swizzle, sizeof s.swizzle, hash(s.code, sizeof s.code, 7)) | 1; code = &gPica.vs; static int said; if (said++ < 5) fprintf(stderr, "a vertex program that is not known: %08x\n", id); } }
+            if (!id) { // (its length is what was put in last)
+                u32 w = s.codeAt >= 1 && s.codeAt <= 512 ? s.codeAt : 512, z = s.swizzleAt >= 1 && s.swizzleAt <= 128 ? s.swizzleAt : 128; Known* k = new Known(); k->s = s; k->words = w; k->swizzles = z; k->id = id = (u32)hash(s.swizzle, z * 4, hash(s.code, w * 4, 7)) | 1; gKnown.push_back(k); code = &k->s; printf("a vertex program that is not known: %08x, %u and %u words\n", id, w, z);
+#ifndef __vita__
+                if (getenv("PROGS")) { char n[64]; snprintf(n, sizeof n, "%s/%08x.vs", getenv("PROGS"), id); if (FILE* f = fopen(n, "wb")) { u32 q[2] = {w, z}; fwrite(q, 4, 2, f); fwrite(s.code, 4, w, f); fwrite(s.swizzle, 4, z, f); fclose(f); } }
+#endif
+            } }
         q.id = id; gVertexCode = code; }
     const u64 code = q.id;
     u32 k[32]; int n = 0; for (u16 i : kVs) k[n++] = i == 0x2B0 ? q.r[i] & 0xFFFF : i == 0x242 ? q.r[i] & 15 : q.r[i];
@@ -192,7 +203,8 @@ void rDraw(bool indexed) {
     d.fogTexture = -1;
     if ((r[0xE0] & 7) == 5) { if (p.fogDirty || gFog < 0) { float v[129]; for (int i = 0; i < 128; i++) { v[i] = (p.fog[i] >> 13 & 0x7FF) / 2047.f; s32 k = (s32)(p.fog[i] << 19) >> 19; v[i + 1] = v[i] + k / 2047.f; } gFog = devFog(gFog, v); p.fogDirty = false; } d.fogTexture = gFog; }
     d.cull = r[0x40] & 3; u32 z = r[0x107]; d.depthTest = z & 1 ? z >> 4 & 7 : 1; d.depthWrite = (z & 1) && (z >> 12 & 1) && r[0x115]; d.colorMask = z >> 8 & 15; if (!r[0x113]) d.colorMask = 0;
-    d.blend = r[0x100] >> 8 & 1; d.blendFunc = r[0x101];
+    d.blend = r[0x100] >> 8 & 1; d.blendFunc = r[0x101]; if ((d.blendFunc & 0xFFFF0707) == 0x01010000) d.blend = 0; /* (what comes takes the place of what was: the GPU need not draw what is hidden then) */ if (!(r[0x100] >> 8 & 1) && (r[0x102] & 15) == 6) d.colorMask = 0; // (a logical operation then: the one that does nothing)
+    const u32 st = r[0x105]; d.stencil = 0; if (st & 1) { d.stencil = 8 | (st >> 4 & 7); d.stencilWrite = r[0x115] ? st >> 8 & 255 : 0; d.stencilRef = st >> 16 & 255; d.stencilMask = st >> 24; for (int i = 0; i < 3; i++) d.stencilOps[i] = r[0x106] >> (4 * i) & 7; }
     // a blend by a constant alpha: neither GXM nor GLES 2 has it, but the alpha of the colour can be that constant if nothing else needs it
     u32 constant = 0; d.alphaOut = d.blendColor[3]; if (d.blend) { u32 b = d.blendFunc; bool some = false, own = false; for (int i = 16; i < 24; i += 4) { u32 k = b >> i & 15; if (k == 12 || k == 13) some = true; if (k == 6 || k == 7 || k == 14) own = true; }
         if (some && !own) { constant = 0x200; for (int i = 16; i < 24; i += 4) { u32 k = b >> i & 15; if (k == 12 || k == 13) b = (b & ~(15u << i)) | (k - 6) << i; } d.blendFunc = b; } }
@@ -204,13 +216,19 @@ void rDraw(bool indexed) {
         Off& o = off(at, fw, fh); o.good = true; o.stamp = gTouch; d.off = o.id; d.depthTest = 1; d.depthWrite = 0; d.view[0] = (float)(r[0x68] & 0x3FF) / o.w; d.view[1] = (float)(r[0x68] >> 16 & 0x3FF) / o.h; d.view[2] = vw / o.w; d.view[3] = vh / o.h;
         d.view[1] += 1 - (float)fh / o.h;
     } else { d.view[0] = (float)(r[0x68] & 0x3FF) / w; d.view[1] = (float)(r[0x68] >> 16 & 0x3FF) / h; d.view[2] = vw / w; d.view[3] = vh / h; }
+    u32 clip = 0; if ((r[0x65] & 3) == 3) { // the scissor, when it takes something away
+        const int vx = r[0x68] & 0x3FF, vy = r[0x68] >> 16 & 0x3FF, x1 = r[0x66] & 0x3FF, y1 = r[0x66] >> 16 & 0x3FF, x2 = (r[0x67] & 0x3FF) + 1, y2 = (r[0x67] >> 16 & 0x3FF) + 1; const float tw = d.off >= 0 ? vw / d.view[2] : (float)w, th = d.off >= 0 ? vh / d.view[3] : (float)h;
+        if (x1 > vx || y1 > vy || x2 < vx + (int)vw || y2 < vy + (int)vh) { clip = 0x400; d.clipped = true; d.clip[0] = x1 / tw; d.clip[1] = y1 / th; d.clip[2] = (x2 - x1) / tw; d.clip[3] = (y2 - y1) / th; if (d.off >= 0) d.clip[1] += d.view[1] - vy / th; }
+    }
     d.c = p.vs.f; d.fixed = p.fixed;
     // the lights: all of it is done where the vertices are, but for the table and for normal maps
+    // what is there times a constant colour: that colour is what the program gives then
+    const u32 bf = d.blendFunc; const bool tint = d.blend && (bf >> 16 & 15) == 0 && (bf >> 20 & 15) == 10 && (bf >> 24 & 15) < 2 && (bf >> 28) < 2 && !(r[0x104] & 1) && !(r[0x8F] & 1);
     d.lights = 0; d.reaches = 0; d.lightTexture = d.rimTexture = d.edgeTexture = -1; u32 kind = 0;
     if (r[0x8F] & 1) {
         bool used = false; for (int i = 0; i < 6; i++) { const u32* e = r + at[i]; if ((e[0] & 0xF000F) == 0xF000F && !(e[1] & 0x700F) && !(e[2] & 0xF000F)) continue; for (int s = 0; s < 28; s += 4) if (s != 12) { u32 v = e[0] >> s & 15; if (v == 1 || v == 2) used = true; } }
         if (used) {
-            u32 n = (r[0x1C2] & 7) + 1; if (n > 4) n = 4; d.lights = n; kind = 1 | (n - 1) << 1; const u32 c0 = r[0x1C3], c1 = r[0x1C4]; if (!(c1 >> 16 & 1)) kind |= 0x10 | (r[0x1D0] & 2 ? 0x100 : 0) | ((r[0x1D1] & 7) == 2 ? 0x800 : 0); const bool flat = (c0 >> 28 & 3) != 1; if (!(c1 >> 17 & 1) && flat) kind |= (r[0x1D1] >> 4 & 7) == 0 ? 0x2000200 : 0x200; if (!(c1 >> 19 & 1) && flat && !(r[0x1D1] >> 12 & 5)) kind |= ((r[0x1D1] >> 12 & 7) == 0 && !(kind & 0x200) ? 0x10000000 : 0) | (c0 >> 2 & 1 ? 0x1000000 : 0) | (c0 >> 3 & 1 ? 0x4000000 : 0); if ((c0 >> 28 & 3) == 1) kind |= 0x20 | (c0 >> 22 & 3) << 6;
+            u32 n = (r[0x1C2] & 7) + 1; if (n > 4) n = 4; d.lights = n; kind = 1 | (n - 1) << 1; const u32 c0 = r[0x1C3], c1 = r[0x1C4]; if (!(c1 >> 16 & 1)) kind |= 0x10 | (r[0x1D0] & 2 ? 0x100 : 0) | ((r[0x1D1] & 7) == 2 ? 0x800 : 0); const bool flat = (c0 >> 28 & 3) != 1; if (!(c1 >> 17 & 1) && flat) kind |= (r[0x1D1] >> 4 & 7) == 0 ? 0x2000200 : 0x200; if (!(c1 >> 19 & 1) && flat && !(r[0x1D1] >> 12 & 5)) kind |= ((r[0x1D1] >> 12 & 7) == 0 && !(kind & 0x200) ? 0x10000000 : 0) | (c0 >> 2 & 1 ? 0x1000000 : 0) | (c0 >> 3 & 1 ? 0x4000000 : 0); if (!(c1 >> 19 & 1) && (r[0x1D1] >> 12 & 7) == 3 && n < 4) kind |= 0x20000000 | (c0 >> 2 & 1 ? 0x1000000 : 0) | (c0 >> 3 & 1 ? 0x4000000 : 0); if ((c0 >> 28 & 3) == 1) kind |= 0x20 | (c0 >> 22 & 3) << 6;
             auto rgb = [](u32 c, float k, float* o) { o[0] += (c >> 20 & 1023) / 255.f * k; o[1] += (c >> 10 & 1023) / 255.f * k; o[2] += (c & 1023) / 255.f * k; };
             auto half = [](u32 v) { v &= 0xFFFF; union { u32 u; float f; } x; x.u = v & 0x7FFF ? (v & 0x8000) << 16 | ((v >> 10 & 31) + 112) << 23 | (v & 1023) << 13 : 0; return x.f; };
             memset(d.light, 0, sizeof d.light); memset(d.tev + 8, 0, 12 * 16); rgb(r[0x1C0], 1, d.light[0]);
@@ -225,10 +243,13 @@ void rDraw(bool indexed) {
                 if (!(c1 >> (8 + num) & 1) && (c0 >> 4 & 15) != 1) { static bool said; if (!said) printf("a light with a cone: %08x %08x\n", c0, c1); said = true; }
             }
             if (kind & 0x20) { memcpy(d.tev[13], d.light[0], 16); memcpy(d.tev[14], d.light[2], 16); memcpy(d.tev[15], d.light[5], 16); }
-            if ((c1 >> 20 & 7) != 7 || (!(c1 >> 19 & 1) && !(kind & 0x5000000)) || (!(c1 >> 17 & 1) && !(kind & 0x200)) || (r[0x1D1] >> 4 & 5) || (kind & 0x10 && (r[0x1D1] & 5))) { static bool said; if (!said) printf("light: more than is made: %08x %08x select %x\n", c0, c1, r[0x1D1]); said = true; }
-            auto table = [&](int t, int k) { // as it is, or from -1 to 1
-                static int id[4][2] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}}; if (p.lutDirty >> t & 1) { p.lutDirty &= ~(1u << t); for (int z = 0; z < 2; z++) { float v[257]; for (int i = 0; i < 256; i++) { u32 e = p.lut[t][z ? (i + 128) & 255 : i]; v[i] = (e & 0xFFF) / 4095.f; v[i + 1] = v[i] + ((s32)(e << 8) >> 20) / 2047.f; } id[k][z] = devFog(id[k][z], v, 257); } }
-                return id[k]; };
+            if ((c1 >> 20 & 7) != 7 || (!(c1 >> 19 & 1) && !(kind & 0x5000000)) || (!(c1 >> 17 & 1) && !(kind & 0x200)) || (r[0x1D1] >> 4 & 5) || (kind & 0x10 && (r[0x1D1] & 5))) { static bool said; if (!said) printf("light: more than is made: %08x %08x select %x, %u lights, colours %x %x\n", c0, c1, r[0x1D1], n, r[0x140 + (r[0x1D9] & 7) * 16], r[0x141 + (r[0x1D9] & 7) * 16]); said = true; }
+            auto table = [&](int t, int k) { // as it is, or from -1 to 1. (Each material brings its own, again and again: those that were made are kept)
+                struct Two { int id[2]; }; static std::unordered_map<u64, Two> made; static Two now[4] = {{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}}; if (!(p.lutDirty >> t & 1)) return now[k].id; p.lutDirty &= ~(1u << t);
+                const u64 key = hash(p.lut[t], 1024, 5); auto f = made.find(key); if (f != made.end()) { now[k] = f->second; return now[k].id; }
+                if (made.size() > 300) { for (auto& m : made) for (int z : m.second.id) devDrop(z); made.clear(); p.lutDirty = ~0u; p.lutDirty &= ~(1u << t); }
+                for (int z = 0; z < 2; z++) { float v[257]; for (int i = 0; i < 256; i++) { u32 e = p.lut[t][z ? (i + 128) & 255 : i]; v[i] = (e & 0xFFF) / 4095.f; v[i + 1] = v[i] + ((s32)(e << 8) >> 20) / 2047.f; } now[k].id[z] = devFog(-1, v, 257); } made[key] = now[k];
+                return now[k].id; };
             if (kind & 0x10) d.lightTexture = table(0, 0)[kind >> 8 & 1];
             if (kind & 0x200) { const bool s = r[0x1D0] >> 5 & 1; d.rimTexture = table(1, 1)[s]; if (s) kind |= 0x400; }
             if (kind & 0x5000000) { const bool s = r[0x1D0] >> 13 & 1; d.edgeTexture = table(3, 2)[s]; if (s) kind |= 0x8000000; }
@@ -237,10 +258,12 @@ void rDraw(bool indexed) {
     // few kinds of programs: they take seconds to make. What can be a number is one
     if ((kind & 0x830) == 0x810) { for (int i = 1; i < 4; i++) for (int k = 0; k < 3; k++) d.tev[8][k] += d.tev[8 + i][k]; } // (all of them look at the same place of the table)
     if (d.lights) { const bool all = lightOfVertex(kind) & 0x100000; if (all && !d.reaches) memset(d.reach, 0, sizeof d.reach); d.lights = all ? 4 : 2; d.reaches = all ? 16 : 0; }
-    gVertex.r[LIGHT] = lightOfVertex(kind); gFragment.r[LIGHT] = lightOfFragment(kind);
+    gVertex.r[LIGHT] = lightOfVertex(kind) | (d.blend && !d.target && d.off < 0 && d.depthTest != 1 ? 0x40000000 : 0); /* (sparks and the like come close to the eye: see shader.cpp) */ gFragment.r[LIGHT] = lightOfFragment(kind);
     // which programs
     gVertex.attributes = d.attributes; memcpy(gVertex.attribute, d.attribute, sizeof d.attribute); for (u16 i : kVs) if (i != LIGHT) gVertex.r[i] = r[i]; vertexKey(gVertex); d.vsKey = gVertex.key;
-    for (u16 i : kFs) if (i != LIGHT) gFragment.r[i] = r[i]; gFragment.flags = (d.sampler[0].texture >= 0) | (d.sampler[1].texture >= 0) << 1 | (d.sampler[2].texture >= 0) << 2 | (r[0x80] & 0x2000) | (d.fogTexture >= 0) << 3 | constant; fragmentKey(gFragment); d.fsKey = gFragment.key;
+    for (u16 i : kFs) if (i != LIGHT) gFragment.r[i] = r[i];
+    if (tint) { for (int i = 0; i < 6; i++) { gFragment.r[at[i]] = i ? 0xF000F : 0xE000E; gFragment.r[at[i] + 1] = gFragment.r[at[i] + 2] = gFragment.r[at[i] + 4] = 0; } gFragment.r[0xE0] = 0; memcpy(d.tev[0], d.blendColor, 16); d.blendFunc = (bf & 0xFF00FFFF) | 0x200000; for (auto& s : d.sampler) s.texture = -1; d.fogTexture = -1; }
+    gFragment.flags = (d.sampler[0].texture >= 0) | (d.sampler[1].texture >= 0) << 1 | (d.sampler[2].texture >= 0) << 2 | (r[0x80] & 0x2000) | (d.fogTexture >= 0) << 3 | constant | clip; fragmentKey(gFragment); d.fsKey = gFragment.key;
     devDraw(d);
 }
 void rFill(const u32* q) { if (!q[1]) { if (q[4] && (q[5] & 0xFFFFFF) == 0xFFFFFF) devClearDepth(); return; } if (!gMain) gMain = q[1] >> 24 == 0x1F ? q[1] - 0x7000000 : q[1]; if (q[1] == gMain || q[1] == gMain + 0x7000000) devClear(q[2]); }

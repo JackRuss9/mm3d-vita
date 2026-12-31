@@ -50,6 +50,12 @@ readings a second. Saves are written by another thread: only the program's threa
   colour.
 - Both screens are drawn in the same memory, one after the other: a view of the whole screen tells
   which it is. The lower one comes first, so a picture is complete only with the upper one.
+- Nearly all it draws says "blend: what comes, times one, and nothing of what was". Given to GXM as a blend, the GPU draws
+  everything that is hidden too; it is no blend, and only what is seen is drawn then.
+- Blended things of the place (sparks, trails) are cut at the near plane by the vertex program (`CLP0`): on the 3DS what is
+  closer to the eye than that is not seen, and here it was stretched over the screen.
+- Menus: *(0x72F5BC): +8 the one that is open, +0xC the one that comes next; the menus are at 0x656B08.. (book, gear,
+  items, map, masks). Writing the next one is all that the buttons on the glass do (from Project Restoration).
 - What the game draws or copies outside the screens (the glow: 17 small passes) goes to textures of
   their own (`devTarget`, `devCopy`).
 - The PICA200's lights are computed for each vertex, and for each point only with normal maps or its

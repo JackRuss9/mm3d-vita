@@ -73,6 +73,9 @@ static void state() { // FULL=form: as late in a game, with something on each bu
         for (int i = 0; i < 24; i++) place(0x775354)[i] = (u8)i, place(0x77536C)[i] = (u8)(0x32 + i); place(0x775316)[0] = 2; place(0x775317)[0] = 0x60; place(0x77531E)[0] = place(0x77531F)[0] = 1; *(u16*)place(0x775318) = 347; *(u32*)place(0x7753CC) = 0x12DB | 2 << 12; *(u32*)place(0x7753D0) = 0x00FFFFFF; memset(place(0x775390), 20, 24); memset(place(0x7753D4), 7, 10); memset(place(0x7753DE), 3, 9);
         u8* b = place(0x77532A); for (int f = 0; f < 4; f++) { static const u8 k[5] = {0, 1, 6, 9, 2}; for (int i = 1; i < 5; i++) b[f * 5 + i] = k[i]; } } }
     static const char* poke = getenv("POKE"); if (poke && gFrame >= gWarpAt - 100 && gFrame % 20 == 0) { u32 o, n, v; if (sscanf(poke, "%x:%x:%x", &o, &n, &v) == 3) memset(save(o), (int)v, n); } // of the saved game: from, how many, with what
+    static const char* opens = getenv("OPEN"); if (opens) { // OPEN=frame:screen,...: asks for a menu as the game itself does (3 gear, 4 items, 5 map, 6 masks)
+        u32* c = (u32*)place(0x72F5BC); static u32 was[5]; for (const char* q = opens; *q;) { int f, k, z = 0; if (sscanf(q, "%d:%d%n", &f, &k, &z) != 2) break; if (gFrame == f) { c[3] = *(u32*)place(0x656B00 + 4 * k); printf("OPEN %d at %d: %x\n", k, gFrame, c[3]); } q += z; if (*q == ',') q++; }
+        if (memcmp(was, c, 20)) { memcpy(was, c, 20); int a = -1, n = -1; for (int k = 0; k < 8; k++) { u32 v = *(u32*)place(0x656B00 + 4 * k); if (v == c[2]) a = k; if (v && v == c[3]) n = k; } printf("SCREEN frame %d: %d, next %d, flags %x\n", gFrame, a, n, c[4]); } }
     static const char* touches = getenv("TOUCH"); if (touches) for (const char* q = touches; *q;) { int f, x, y, n, z = 0; if (sscanf(q, "%d:%d:%d:%d%n", &f, &x, &y, &n, &z) != 4) break; if (gFrame >= f && gFrame < f + n) { gTouch = true; gTouchX = (u16)x; gTouchY = (u16)y; } q += z; if (*q == ',') q++; }
 }
 static void monkey() { // plays, always alike

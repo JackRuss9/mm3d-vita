@@ -106,8 +106,10 @@ std::string vertexText(const PicaShader& p, const u32* r, const Attribute* at, i
             put(s, "far = dot(N, L); prim += light[%u].xyz * max(far, far * light[%u].y);\n", 2 + 3 * i, 3 + 3 * i);
             if ((lit & 0x820) == 0x820) put(s, "nh.%c = dot(N, V);\n", "xyzw"[i]); else if (lit & 0x10) put(s, "H = L + V; nh.%c = dot(N, H) * (1.0 / sqrt(max(dot(H, H), 0.000001)));\n", "xyzw"[i]);
         }
+        if ((lit & 0x20000020) == 0x20000000) s += "nh.w = dot(N, L);\n";
         if (lit & 0x20) { s += "O_PRIM = float4(T0, nh.x);\n"; s += lit >> 1 & 7 ? "O_NH = float4(T1, nh.y);\n" : "O_NH = float4(0.0, 0.0, 0.0, 0.0);\n"; } else s += "O_PRIM = float4(min(prim, float3(1.0, 1.0, 1.0)), dot(N, V));\nO_NH = nh;\n";
     }
+    if (lit & 0x40000000) s += "NEAR_CUT(dz)\n"; // (what is before the near plane is cut away: GXM does not)
     s += "POSITION_OUT(p, dz)\nVERTEX_END\n";
     return s;
 }
@@ -118,7 +120,7 @@ static const char* one(std::string& s, u32 src, int stage) {
 }
 std::string fragmentText(const u32* r, u32 flags) {
     std::string s; static const int at[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8};
-    s = "SAMPLER(0, tex0)\nSAMPLER(1, tex1)\nSAMPLER(2, tex2)\nSAMPLER(3, fogs)\n"; const u32 lit = r[LIGHT]; s += lit & 1 ? "SAMPLER(4, shines)\nSAMPLER(5, rims)\nSAMPLER(6, edges)\nUNIFORM_ARRAY(tev, 20)\n" : "UNIFORM_ARRAY(tev, 8)\n"; s += "UNIFORM4(alpha)\nFRAGMENT_MAIN\n";
+    s = "SAMPLER(0, tex0)\nSAMPLER(1, tex1)\nSAMPLER(2, tex2)\nSAMPLER(3, fogs)\n"; const u32 lit = r[LIGHT]; s += lit & 1 ? "SAMPLER(4, shines)\nSAMPLER(5, rims)\nSAMPLER(6, edges)\nUNIFORM_ARRAY(tev, 20)\n" : "UNIFORM_ARRAY(tev, 8)\n"; s += flags & 0x400 ? "UNIFORM4(alpha)\nUNIFORM4(cut)\nFRAGMENT_MAIN\nif (I_AT.x < cut.x || I_AT.y < cut.y || I_AT.x > cut.z || I_AT.y > cut.w) discard;\n" : "UNIFORM4(alpha)\nFRAGMENT_MAIN\n";
     s += "low4 color = I_COLOR;\nlow4 last = low4(0.0, 0.0, 0.0, 0.0);\nlow4 buf = tev[6]; low4 next = buf;\nlow3 A, B, C, R; low x, y, w, q;\n";
     if (flags & 1) s += "low4 t0 = TEXTURE(tex0, I_TC01.xy);\n"; else s += "low4 t0 = low4(0.0, 0.0, 0.0, 1.0);\n";
     if (flags & 2) s += "low4 t1 = TEXTURE(tex1, I_TC01.zw);\n"; else s += "low4 t1 = low4(0.0, 0.0, 0.0, 1.0);\n";
@@ -133,7 +135,7 @@ std::string fragmentText(const u32* r, u32 flags) {
         for (u32 i = 0; i < n; i++) { char w[16]; if (map) { if (i > 1) break; snprintf(w, sizeof w, i ? "I_NH.w" : "I_PRIM.w"); } else snprintf(w, sizeof w, "I_NH.%c", "xyzw"[i]);
             if (lit & 0x10 && (map || !(lit & 0x800) || !i)) { put(s, "glow += tev[%u].xyz * ", 8 + i); s += look("shines", !map && lit & 0x800 ? "I_PRIM.w" : w, lit & 0x100) + ";\n"; }
             if (lit & 0x2000000) { put(s, "glow += tev[%u].xyz * ", 16 + i); s += look("rims", w, lit & 0x400) + ";\n"; } }
-        s += "low4 shine = low4(clamp(glow, 0.0, 1.0), 1.0);\n"; if (lit & 0x5000000) { s += "low edge = " + look("edges", lit & 0x10000000 ? "I_NH.x" : "I_PRIM.w", lit & 0x8000000) + ";\n"; if (lit & 0x1000000) s += "prim.w = edge;\n"; if (lit & 0x4000000) s += "shine.w = edge;\n"; }
+        s += "low4 shine = low4(clamp(glow, 0.0, 1.0), 1.0);\n"; if (lit & 0x5000000) { s += "low edge = " + look("edges", lit & 0x20000000 ? map ? n > 1 ? "dot(bump, I_NH.xyz)" : "dot(bump, I_PRIM.xyz)" : "I_NH.w" : lit & 0x10000000 ? "I_NH.x" : "I_PRIM.w", lit & 0x8000000) + ";\n"; if (lit & 0x1000000) s += "prim.w = edge;\n"; if (lit & 0x4000000) s += "shine.w = edge;\n"; }
     }
     for (int i = 0; i < 6; i++) {
         const u32* e = r + at[i]; bool pass = (e[0] & 0xF000F) == 0xF000F && !(e[1] & 0x700F) && !(e[2] & 0xF000F) && !(e[4] & 0x30003);

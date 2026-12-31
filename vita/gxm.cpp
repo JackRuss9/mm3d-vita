@@ -63,14 +63,16 @@ static std::string fileOf(const std::string& text, bool vertex) { // (by what it
 static bool fileThere(const std::string& n) { SceIoStat s; return sceIoGetstat(n.c_str(), &s) >= 0 && s.st_size >= 64; }
 static void fileWrite(const std::string& n, const void* p, u32 z) { SceUID f = sceIoOpen(n.c_str(), SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777); if (f >= 0) { sceIoWrite(f, p, z); sceIoClose(f); } }
 static std::string textFor(const Recipe& q) {
-    std::string s = recipeText(q); const bool lit = q.r[LIGHT] & 1; if (!q.vertex) { if (lit) s.replace(s.find("FRAGMENT_MAIN"), 13, "low4 main(float4 I_COLOR : COLOR0, float4 I_TC01 : TEXCOORD0, float4 I_TC2Z : TEXCOORD1, float4 I_PRIM : TEXCOORD2, float4 I_NH : TEXCOORD3) : COLOR0 { low4 O_FRAGMENT;"); return s; } std::string m = "void main("; char b[32]; for (int i = 0; i < q.attributes; i++) { snprintf(b, sizeof b, "float4 a%d, ", i); m += b; }
-    m += "out float4 O_POS : POSITION, out float4 O_COLOR : COLOR0, out float4 O_TC01 : TEXCOORD0, out float4 O_TC2Z : TEXCOORD1"; m += lit ? ", out float4 O_PRIM : TEXCOORD2, out float4 O_NH : TEXCOORD3) {" : ") {"; s.replace(s.find("VERTEX_MAIN"), 11, m); return s;
+    std::string s = recipeText(q); const bool lit = q.r[LIGHT] & 1; if (!q.vertex) { if (lit) s.replace(s.find("FRAGMENT_MAIN"), 13, "low4 main(float4 I_COLOR : COLOR0, float4 I_TC01 : TEXCOORD0, float4 I_TC2Z : TEXCOORD1, float4 I_PRIM : TEXCOORD2, float4 I_NH : TEXCOORD3) : COLOR0 { low4 O_FRAGMENT;"); else if (q.flags & 0x400) s.replace(s.find("FRAGMENT_MAIN"), 13, "FRAGMENT_MAIN "); if (q.flags & 0x400) { size_t k = s.find(") : COLOR0 {"); if (k == std::string::npos) { k = s.find("FRAGMENT_MAIN "); s.replace(k, 14, "low4 main(float4 I_COLOR : COLOR0, float4 I_TC01 : TEXCOORD0, float4 I_TC2Z : TEXCOORD1, float4 I_AT : WPOS) : COLOR0 { low4 O_FRAGMENT;"); } else s.insert(k, ", float4 I_AT : WPOS"); } return s; } std::string m = "void main("; char b[32]; for (int i = 0; i < q.attributes; i++) { snprintf(b, sizeof b, "float4 a%d, ", i); m += b; }
+    m += "out float4 O_POS : POSITION, out float4 O_COLOR : COLOR0, out float4 O_TC01 : TEXCOORD0, out float4 O_TC2Z : TEXCOORD1"; if (lit) m += ", out float4 O_PRIM : TEXCOORD2, out float4 O_NH : TEXCOORD3"; if (q.r[LIGHT] & 0x40000000) { m += ", out float O_NEAR[1] : CLP0"; s.replace(s.find("NEAR_CUT(dz)"), 12, "O_NEAR[0] = dz;"); } m += ") {"; s.replace(s.find("VERTEX_MAIN"), 11, m); return s;
 }
 static SceGxmProgram* compile(const std::string& text, bool vertex, u32& size) { // on the compiler's thread; to be freed
     if (!gJob.ready) { if (shark_init(nullptr) < 0 && shark_init("ur0:data/external/libshacccg.suprx") < 0) { say("libshacccg.suprx is missing in ur0:data\n"); hostStop(); } shark_install_log_cb(compilerSays); shark_set_warnings_level(SHARK_WARN_SILENT); gJob.ready = true; }
     size = (u32)text.size(); // (in: the text's; out: the program's.) Vertex programs: O3 breaks the compiler with long ones
     const SceGxmProgram* p = shark_compile_shader_extended(text.c_str(), &size, vertex ? SHARK_VERTEX_SHADER : SHARK_FRAGMENT_SHADER, vertex ? SHARK_OPT_SAFE : SHARK_OPT_FAST, vertex ? 0 : 1, 0, 1);
-    SceGxmProgram* o = nullptr; if (p && size) { o = (SceGxmProgram*)malloc(size); memcpy(o, p, size); } shark_clear_output(); return o;
+    SceGxmProgram* o = nullptr; if (p && size) { o = (SceGxmProgram*)malloc(size); memcpy(o, p, size); } shark_clear_output();
+    if (!o && vertex) if (size_t k = text.find(", out float O_NEAR[1] : CLP0"); k != std::string::npos) { say("no cut at the near plane\n"); std::string t = text; t.erase(k, 28); t.erase(t.find("O_NEAR[0] = dz;"), 15); return compile(t, vertex, size); }
+    return o;
 }
 static int compilerThread(SceSize, void*) {
     for (;;) {
@@ -95,7 +97,7 @@ static SceGxmProgram* compileNow(const std::string& n, const std::string& text, 
 static Program program(bool vertex, const std::string& body, const Recipe* later = nullptr) {
     std::string text = kHead + body, n = fileOf(text, vertex); Program r; memset(&r, 0, sizeof r); const u32 made = gMade; SceGxmProgram* p = fileRead(n); if (!p && later && !fileThere(n)) { if (!later->key) { r.wait = made + 1; return r; } sceKernelWaitSema(gLaterLock, 1, nullptr); gLater.push_back(*later); sceKernelSignalSema(gLaterLock, 1); gGpu.compiled++; r.wait = made + 1; return r; } if (!p && later) { r.bad = true; return r; } if (!p) p = compileNow(n, text, vertex); if (!p) { r.bad = true; return r; }
     r.p = p; if (sceGxmShaderPatcherRegisterProgram(gPatcher, p, &r.id) < 0) { say("a shader is not taken: %s\n", n.c_str()); r.bad = true; return r; }
-    static const char* names[2][5] = {{"tev", "alpha", nullptr, nullptr, nullptr}, {"c", "f", "depth", "light", "reach"}};
+    static const char* names[2][5] = {{"tev", "alpha", "cut", nullptr, nullptr}, {"c", "f", "depth", "light", "reach"}};
     for (int i = 0; i < 5; i++) if (names[vertex][i]) r.u[i] = sceGxmProgramFindParameterByName(p, names[vertex][i]);
     for (int i = 0; i < 5; i++) { // whether its place in the buffer is plain: then it can be copied there
         r.at[i] = -1; if (!r.u[i]) continue; static float from[96 * 4], a[1024], b[1024]; const u32 n = sceGxmProgramParameterGetArraySize(r.u[i]) * 4, at = sceGxmProgramParameterGetResourceIndex(r.u[i]); if (n > 96 * 4 || at + n > 1024) continue;
@@ -122,7 +124,7 @@ void gpuInit() {
         if (t < 2) {
             Surface& x = gT[t]; x.data = block("target", CDRAM, kW[t] * kH[t] * 4); memset(x.data, 0, kW[t] * kH[t] * 4); u32 dw = (kW[t] + 31) & ~31, dh = (kH[t] + 31) & ~31;
             CHECK(sceGxmColorSurfaceInit(&x.color, SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR, SCE_GXM_COLOR_SURFACE_LINEAR, SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, kW[t], kH[t], kW[t], x.data));
-            CHECK(sceGxmDepthStencilSurfaceInit(&x.depth, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32, SCE_GXM_DEPTH_STENCIL_SURFACE_TILED, dw, block("depth", CDRAM, dw * dh * 4), nullptr));
+            CHECK(sceGxmDepthStencilSurfaceInit(&x.depth, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32_S8, SCE_GXM_DEPTH_STENCIL_SURFACE_TILED, dw, block("depth", CDRAM, dw * dh * 4), block("stencil", CDRAM, dw * dh)));
             CHECK(sceGxmTextureInitLinear(&x.tex, x.data, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, kW[t], kH[t], 0)); sceGxmTextureSetMinFilter(&x.tex, SCE_GXM_TEXTURE_FILTER_LINEAR); sceGxmTextureSetMagFilter(&x.tex, SCE_GXM_TEXTURE_FILTER_LINEAR); sceGxmTextureSetUAddrMode(&x.tex, SCE_GXM_TEXTURE_ADDR_CLAMP); sceGxmTextureSetVAddrMode(&x.tex, SCE_GXM_TEXTURE_ADDR_CLAMP);
         }
     }
@@ -145,8 +147,15 @@ static void quad(float x0, float y0, float x1, float y1, float u0, float v0, flo
     float* p = (float*)ring(64); u16* k = (u16*)ring(8); if (!p || !k) return; const float o[16] = {x0, y0, u0, v0, x1, y0, side ? u0 : u1, side ? v1 : v0, x0, y1, side ? u1 : u0, side ? v0 : v1, x1, y1, u1, v1}; memcpy(p, o, 64); const u16 z[4] = {0, 1, 2, 3}; memcpy(k, z, 8);
     sceGxmSetVertexStream(gCtx, 0, p); sceGxmDraw(gCtx, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_INDEX_FORMAT_U16, k, 4);
 }
+static void stencil(const Draw* d, bool clear = false) { // (what the context has now is remembered: few draws use it)
+    static u32 now = ~0u; static bool off; const bool on = d && d->stencil && d->off < 0; const bool quiet = on && !d->colorMask && d->depthTest && !d->clipped; // (nothing to be seen of it: no program for its colour)
+    if (quiet != off) { off = quiet; sceGxmSetFrontFragmentProgramEnable(gCtx, quiet ? SCE_GXM_FRAGMENT_PROGRAM_DISABLED : SCE_GXM_FRAGMENT_PROGRAM_ENABLED); }
+    if (!on) { const u32 k = clear ? 1 : 0; if (now == k) return; now = k; const SceGxmStencilOp o = clear ? SCE_GXM_STENCIL_OP_ZERO : SCE_GXM_STENCIL_OP_KEEP; sceGxmSetFrontStencilFunc(gCtx, SCE_GXM_STENCIL_FUNC_ALWAYS, o, o, o, 255, clear ? 255 : 0); return; }
+    static const SceGxmStencilFunc F[8] = {SCE_GXM_STENCIL_FUNC_NEVER, SCE_GXM_STENCIL_FUNC_ALWAYS, SCE_GXM_STENCIL_FUNC_EQUAL, SCE_GXM_STENCIL_FUNC_NOT_EQUAL, SCE_GXM_STENCIL_FUNC_LESS, SCE_GXM_STENCIL_FUNC_LESS_EQUAL, SCE_GXM_STENCIL_FUNC_GREATER, SCE_GXM_STENCIL_FUNC_GREATER_EQUAL};
+    now = ~0u; sceGxmSetFrontStencilRef(gCtx, d->stencilRef); sceGxmSetFrontStencilFunc(gCtx, F[d->stencil & 7], (SceGxmStencilOp)d->stencilOps[0], (SceGxmStencilOp)d->stencilOps[1], (SceGxmStencilOp)d->stencilOps[2], d->stencilMask, d->stencilWrite);
+}
 static void plain(int w, int h, SceGxmVertexProgram* v, SceGxmFragmentProgram* f, bool depth) { // the state for one of our own
-    sceGxmSetViewport(gCtx, w / 2.f, w / 2.f, h / 2.f, -h / 2.f, 0.5f, 0.5f); sceGxmSetCullMode(gCtx, SCE_GXM_CULL_NONE); sceGxmSetFrontDepthFunc(gCtx, SCE_GXM_DEPTH_FUNC_ALWAYS); sceGxmSetFrontDepthWriteEnable(gCtx, depth ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED); sceGxmSetVertexProgram(gCtx, v); sceGxmSetFragmentProgram(gCtx, f);
+    sceGxmSetViewport(gCtx, w / 2.f, w / 2.f, h / 2.f, -h / 2.f, 0.5f, 0.5f); sceGxmSetCullMode(gCtx, SCE_GXM_CULL_NONE); sceGxmSetFrontDepthFunc(gCtx, SCE_GXM_DEPTH_FUNC_ALWAYS); sceGxmSetFrontDepthWriteEnable(gCtx, depth ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED); sceGxmSetVertexProgram(gCtx, v); sceGxmSetFragmentProgram(gCtx, f); stencil(nullptr, depth);
 }
 static bool gClear; static u32 gClearTo; void devClear(u32 c) { gClear = true; gClearTo = c >> 24 | (c >> 8 & 0xFF00) | (c << 8 & 0xFF0000) | c << 24; }
 static void beginScene(int t) { // (what a screen had stays, with its depth: the picture goes on after something was drawn elsewhere)
@@ -213,6 +222,7 @@ void devCopy(int from, int to, float w, float h) {
     if (from < 0) quad(-1, 1, 2 * w - 1, 1 - 2 * h, 0, 1, 1, 0, true); else quad(-1, 1, 2 * w - 1, 1 - 2 * h, 0, 0, 1, h);
 }
 int devFog(int old, const float* v, int n) { // (a new one each time: the GPU may be reading the last)
+    if (old < 0 && !gFreeTex.empty()) { old = gFreeTex.back(); gFreeTex.pop_back(); }
     if (old < 0) { old = (int)gTex.size(); gTex.push_back(Tex()); gTex[old].data = nullptr; } Tex& x = gTex[old]; if (x.data) { gGone.push_back({x.data, gFrameNo}); gTexBytes -= x.size; }
     const int w = (n + 7) & ~7; x.size = w * 2; x.data = arena(x.size); if (!x.data) return -1; gTexBytes += x.size; u16* o = (u16*)x.data; for (int i = 0; i < w; i++) o[i] = half(v[i < n ? i : n - 1]);
     sceGxmTextureInitLinear(&x.t, x.data, SCE_GXM_TEXTURE_FORMAT_F16_RRRR, n, 1, 0); sceGxmTextureSetMinFilter(&x.t, SCE_GXM_TEXTURE_FILTER_LINEAR); sceGxmTextureSetMagFilter(&x.t, SCE_GXM_TEXTURE_FILTER_LINEAR); sceGxmTextureSetUAddrMode(&x.t, SCE_GXM_TEXTURE_ADDR_CLAMP); sceGxmTextureSetVAddrMode(&x.t, SCE_GXM_TEXTURE_ADDR_CLAMP); return old;
@@ -312,10 +322,10 @@ void devDraw(const Draw& d) {
     sceGxmSetCullMode(gCtx, d.cull == 1 ? SCE_GXM_CULL_CCW : d.cull == 2 ? SCE_GXM_CULL_CW : SCE_GXM_CULL_NONE);
     static const SceGxmDepthFunc kD[8] = {SCE_GXM_DEPTH_FUNC_NEVER, SCE_GXM_DEPTH_FUNC_ALWAYS, SCE_GXM_DEPTH_FUNC_EQUAL, SCE_GXM_DEPTH_FUNC_NOT_EQUAL, SCE_GXM_DEPTH_FUNC_LESS, SCE_GXM_DEPTH_FUNC_LESS_EQUAL, SCE_GXM_DEPTH_FUNC_GREATER, SCE_GXM_DEPTH_FUNC_GREATER_EQUAL};
     sceGxmSetFrontDepthFunc(gCtx, kD[d.depthTest]); sceGxmSetFrontDepthWriteEnable(gCtx, d.depthWrite ? SCE_GXM_DEPTH_WRITE_ENABLED : SCE_GXM_DEPTH_WRITE_DISABLED);
-    void* u; Program &V = v->second, &F = f->second;
+    stencil(&d); void* u; Program &V = v->second, &F = f->second;
     auto put = [&](const Program& q, int i, const float* x, u32 vecs) { const SceGxmProgramParameter* p = q.u[i]; if (!p) return; vecs = std::min<u32>(vecs, sceGxmProgramParameterGetArraySize(p)); if (q.at[i] >= 0) memcpy((float*)u + q.at[i], x, vecs * 16); else sceGxmSetUniformDataF(u, p, 0, vecs * 4, x); };
     if (sceGxmReserveVertexDefaultUniformBuffer(gCtx, &u) == 0 && u) { put(V, 0, d.c[0], 96); put(V, 1, d.fixed[0], 12); float z[4] = {d.depth[0], d.depth[1], d.off >= 0 ? 1.f : 0.f, d.off >= 0 ? 1.f : 0.f}; put(V, 2, z, 1); if (d.lights) put(V, 3, d.light[0], 13); if (d.reaches) put(V, 4, d.reach[0], 16); }
-    if (F.u[0] || F.u[1]) if (sceGxmReserveFragmentDefaultUniformBuffer(gCtx, &u) == 0 && u) { put(F, 0, d.tev[0], 20); float z[4] = {d.alphaRef, d.alphaOut, 0, 0}; put(F, 1, z, 1); }
+    if (F.u[0] || F.u[1] || F.u[2]) if (sceGxmReserveFragmentDefaultUniformBuffer(gCtx, &u) == 0 && u) { put(F, 0, d.tev[0], 20); float z[4] = {d.alphaRef, d.alphaOut, 0, 0}; put(F, 1, z, 1); if (d.clipped) { float k[4]; if (d.off < 0) { k[0] = (1 - d.clip[1] - d.clip[3]) * w; k[1] = (1 - d.clip[0] - d.clip[2]) * h; k[2] = (1 - d.clip[1]) * w; k[3] = (1 - d.clip[0]) * h; } else { k[0] = d.clip[0] * w; k[1] = (1 - d.clip[1] - d.clip[3]) * h; k[2] = (d.clip[0] + d.clip[2]) * w; k[3] = (1 - d.clip[1]) * h; } put(F, 2, k, 1); } }
     static const SceGxmTextureAddrMode kA[8] = {SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_TEXTURE_ADDR_REPEAT, SCE_GXM_TEXTURE_ADDR_MIRROR, SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_TEXTURE_ADDR_CLAMP, SCE_GXM_TEXTURE_ADDR_REPEAT, SCE_GXM_TEXTURE_ADDR_REPEAT};
     for (int i = 0; i < 3; i++) if (d.sampler[i].texture >= 0) {
         const Sampler& s = d.sampler[i]; Tex& x = gTex[s.texture]; if (!x.data) return; sceGxmTextureSetUAddrMode(&x.t, kA[s.wrapS]); sceGxmTextureSetVAddrMode(&x.t, kA[s.wrapT]);
@@ -340,7 +350,7 @@ void gpuPresent(bool dialog) { // (dialog: the last picture again, with the syst
     CHECK(sceGxmBeginScene(gCtx, 0, gShowRt, nullptr, nullptr, gShow[gBack].sync, &gShow[gBack].color, nullptr)); gScene = 2;
     float r[4]; lowerScreen(r); struct { int t; float x, y, w, h; } q[2]; int n = 0;
     float side = menuWide() ? 0 : 26.5f; if (menuLower() == 1) { q[n++] = {1, r[0], r[1], r[2], r[3]}; q[n++] = {0, 725, 0, 235, 141}; } else { q[n++] = {0, side, 0, 960 - 2 * side, 544}; if (r[2] > 0) q[n++] = {1, r[0], r[1], r[2], r[3]}; }
-    sceGxmSetViewport(gCtx, 480, 480, 272, -272, 0.5f, 0.5f); sceGxmSetCullMode(gCtx, SCE_GXM_CULL_NONE); sceGxmSetFrontDepthFunc(gCtx, SCE_GXM_DEPTH_FUNC_ALWAYS); sceGxmSetFrontDepthWriteEnable(gCtx, SCE_GXM_DEPTH_WRITE_DISABLED); sceGxmSetVertexProgram(gCtx, gShowV); sceGxmSetFragmentProgram(gCtx, gShowF);
+    sceGxmSetViewport(gCtx, 480, 480, 272, -272, 0.5f, 0.5f); sceGxmSetCullMode(gCtx, SCE_GXM_CULL_NONE); sceGxmSetFrontDepthFunc(gCtx, SCE_GXM_DEPTH_FUNC_ALWAYS); sceGxmSetFrontDepthWriteEnable(gCtx, SCE_GXM_DEPTH_WRITE_DISABLED); sceGxmSetVertexProgram(gCtx, gShowV); sceGxmSetFragmentProgram(gCtx, gShowF); stencil(nullptr);
     if (gHudOn) { sceGxmSetFragmentTexture(gCtx, 0, &gBlackTex); quad(-1, 1, 1, -1, 0, 0, 1, 1); HudPart k[4]; const int m = hudParts(k); n = 0;
         for (int i = 0; i < m; i++) { const float *f = k[i].from, *t = k[i].to; const bool all = t[2] == 960 && t[3] == 544; sceGxmSetFragmentTexture(gCtx, 0, &gT[k[i].screen].tex); quad((all ? side : t[0]) / 480 - 1, 1 - t[1] / 272, (all ? 960 - side : t[0] + t[2]) / 480 - 1, 1 - (t[1] + t[3]) / 272, f[0], f[1], f[0] + f[2], f[1] + f[3]); } }
     for (int i = 0; i < n; i++) {

@@ -16,7 +16,9 @@ struct Draw {
     float alphaRef, alphaOut, depth[2]; int fogTexture;
     u8 cull, depthTest, depthWrite, colorMask, blend; u32 blendFunc; // the PICA's codes
     float blendColor[4];
+    u8 stencil, stencilRef, stencilMask, stencilWrite, stencilOps[3]; // stencil: 0 not used, or 8 and its test; the ops when it fails, when the depth does and when both pass
     float view[4];                             // of the target: 0 to 1
+    bool clipped; float clip[4];               // (the scissor, the same way)
 };
 // A shader's making: registers, and what is not in them. A line of text, for a list of those that a game uses.
 std::string vertexText(const PicaShader& p, const u32* r, const Attribute* a, int n);

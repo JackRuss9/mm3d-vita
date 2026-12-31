@@ -85,17 +85,14 @@ void hostInput() {
         if (!(m >> back & 1)) continue; int right = t.report[i].x >= 960, bit = 1 << (back * 2 + right); gPad |= right ? 0x8000 : 0x4000; if (!(said & bit)) { said |= bit; say("%s by the %s touch\n", right ? "ZR" : "ZL", back ? "rear" : "front"); }
     }
     // all on one screen: what the 3DS has only on the glass has a button. L and R go through the menus as in the mod for
-    // Ocarina of Time: the one that is open is left, and the next one touched as soon as the lower screen is as while playing
-    static u32 last; const u32 down = c.buttons & ~last; last = c.buttons; static u64 until, next, end; static u16 x, y; static int goal = -1; static bool left; const int state = one ? hudState() : -1, page = one ? hudPage() : -1; const u64 t1 = now();
-    static const u16 kAt[4][2] = {{28, 120}, {160, 220}, {105, 222}, {215, 222}}; auto press = [&](u16 X, u16 Y) { x = X; y = Y; until = t1 + 100000; next = t1 + 350000; }; auto go = [&](int g) { goal = g & 3; end = t1 + 3000000; next = 0; left = false; gHudHelp = false; };
+    // Ocarina of Time: the game keeps the menu that is open and the one that comes next, and goes from any to any by itself
+    // (what those places are is from Project Restoration)
+    static u32 last; const u32 down = c.buttons & ~last; last = c.buttons; static u64 until; static u16 x, y; const int state = one ? hudState() : -1;
+    auto press = [&](u16 X, u16 Y) { x = X; y = Y; until = now() + 100000; }; u32* menus = (u32*)place(0x72F5BC); const u32* screens = (const u32*)place(0x656B00); static const u8 kOrder[4] = {3, 5, 6, 4}; // gear, map, masks, items
+    int page = -1; if (one && menus[2]) for (int i = 0; i < 4; i++) if (menus[3] ? menus[3] == screens[kOrder[i]] : menus[2] == screens[kOrder[i]]) page = i; if (page == 1 && *(const u8*)(uintptr_t)(screens[5] + 0x78E)) page = -1; // (that map is for flying)
     if (state == HUD_PLAY) { gPad &= ~8u; if (down & SCE_CTRL_START) press(215, 222); else if (down & SCE_CTRL_UP) press(28, 28); else if (down & SCE_CTRL_DOWN) press(28, 212); else if (down & SCE_CTRL_LEFT) press(28, 120); else if (down & SCE_CTRL_RIGHT) press(160, 220); }
-    else if (page >= 0) { gPad &= ~0x300u; if (down & SCE_CTRL_LTRIGGER) go(page + 3); else if (down & SCE_CTRL_RTRIGGER) go(page + 1); }
+    if (page >= 0) { gPad &= ~0x300u; const int by = down & SCE_CTRL_LTRIGGER ? 3 : down & SCE_CTRL_RTRIGGER ? 1 : 0; if (by) { const u32 to = screens[kOrder[(page + by) & 3]]; if (to && to != menus[2]) { menus[3] = to; gHudHelp = false; } } }
     if (state == HUD_ITEMS || state == HUD_OTHER || state == HUD_MAP) { gPad &= ~4u; if (down & SCE_CTRL_SELECT) gHudHelp = !gHudHelp; }
-    if (goal >= 0) {
-        if (page == goal || t1 > end || state == -1) goal = -1; else if (t1 >= next || (left && state == HUD_PLAY)) { left = false; if (state == HUD_PLAY) press(kAt[goal][0], kAt[goal][1]); else if (page >= 2 && goal >= 2) press(goal == 2 ? 112 : 212, 224); else if (page >= 0) next = t1 + 400000, left = true; }
-        if (goal >= 0 && page >= 0 && !(page >= 2 && goal >= 2) && next > t1 + 280000) gPad |= 2; // (B, for a moment)
-    }
-    gHudHold = goal >= 0 && !(page >= 2 && goal >= 2);
     if (until > now()) { gTouch = true; gTouchX = x; gTouchY = y; }
 }
 // the GPU's work: a thread of its own does it, in the order it was given, while the program goes on as on the 3DS
@@ -162,7 +159,7 @@ int main() {
     scePowerSetArmClockFrequency(444); scePowerSetBusClockFrequency(222); scePowerSetGpuClockFrequency(222); scePowerSetGpuXbarClockFrequency(166);
     sceIoMkdir("ux0:data", 0777); sceIoMkdir(DIR, 0777); for (const char* n : {"/mm3d_log.txt", "/mm3d_out.txt"}) sceIoRemove((std::string(DIR) + n).c_str());
     psvDebugScreenInit(); gLog = sceIoOpen(DIR "/mm3d_log.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777); freopen(DIR "/mm3d_out.txt", "w", stdout); setvbuf(stdout, nullptr, _IONBF, 0);
-    say("mm3d-vita, test 6\n\n");
+    say("mm3d-vita, test 7\n\n");
     static std::string rom = find(); if (rom.empty()) { say("No game: put your own copy (.3ds or .cci, decrypted) in " DIR "\n"); hostEnd(1); }
     say("game: %s\n", rom.c_str()); gSaves = DIR "/saves";
     if (!memoryInit()) { say("no memory\n"); hostEnd(2); }
