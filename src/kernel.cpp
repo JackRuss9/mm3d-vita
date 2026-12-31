@@ -136,7 +136,9 @@ extern const int kStacks; extern u8* gStacks;
 void backtrace(u32* r) { u32* sp = (u32*)(uintptr_t)r[10]; printf("  from"); int k = 0; // (what looks like a way back)
     for (int i = 0; i < 400 && k < 14 && sp + i < (u32*)(gStacks + stackAt(kStacks)); i++) { u32 v = sp[i] - (u32)(uintptr_t)gProgram.at; if (v > 4 && v < 0x54b000 && !(v & 3) && (*(u32*)(gProgram.at + v - 4) >> 24 & 15) == 11) { printf(" %06x", v + 0x100000); k++; } }
     printf("\n"); }
+volatile u32 gLastCall, gLastSite; // for who looks whether the program goes on
 u32 ctrSvc(u32 n, u32* r) {
+    if (n < 0x100) { gLastCall = n; gLastSite = site(r); }
     if (n >= 0x100) { gHooks[n - 0x100].run(r); return 0; }
     Thread* t = gCurrent; gTicks = hostTicks(gTicks + 300); gCalls[n & 63]++;
     hear(); if (nextTime() <= gTicks) timeTo(gTicks);

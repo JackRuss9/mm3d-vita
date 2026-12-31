@@ -108,3 +108,12 @@ ADPCM, filters, mixing, delay) is written again and runs on another core.
 - `LEARN=1` reports each use of an address that was not moved.
 - `-g first:last` walks through the areas, `-m seed` presses buttons. `-l file` keeps the recipes of the
   graphics programs, and `-d N` keeps frames that `pc/gl.cpp` draws with OpenGL.
+
+## What test 5 on the console showed
+
+- What is drawn elsewhere for use as a texture (the glow) was thought to be old when more than 128 notices of
+  written memory had come since: the list forgets the oldest. Then what was in memory was drawn. Now each
+  notice marks at once what it touches.
+- GXM does not cut at the viewport, and by tiles only at the region. `gHudCut` is for the small map and the place's map.
+- From one menu to the next the game shows the place for a moment. The last picture stays meanwhile (`gHudHold`).
+- `vita/main.cpp` has a thread that writes down where the program is if its pictures stop.

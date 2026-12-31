@@ -58,6 +58,7 @@ Opened with **D-pad right + Square**, and kept in `ux0:data/mm3d/settings.txt`.
 | --- | --- | --- |
 | Gyroscope | off, on | on |
 | HD text | off, on | on |
+| Keep vertices (faster) | off, on | on |
 | Language (next start) | Auto (the console's), English, Spanish, French | Auto |
 | Lower screen | small, large, hidden, all on one screen | small |
 | Screen | 5:3, 16:9 | 16:9 |
@@ -84,7 +85,7 @@ The front touch works on the items, the menus, and the small map.
 | In a menu | |
 | --- | --- |
 | L, R | the menu before or after: gear, map, masks, items |
-| SELECT | shows or hides what the chosen thing is |
+| SELECT | shows or hides what the chosen thing is; in the map, the place's own map large or beside that of Termina |
 
 Saved games are in `ux0:data/mm3d/saves/`.
 

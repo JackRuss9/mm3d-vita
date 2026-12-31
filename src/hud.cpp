@@ -4,16 +4,16 @@
 #include <cmath>
 #include <unordered_map>
 #include <vector>
-int gHudOn; bool gHudMap = true;
+int gHudOn; bool gHudMap = true; int gHudCut[4]; bool gHudCutOn; // what is put is cut there (in 32s: GXM cuts by tiles)
 struct Box { float x, y, w, h; };
 struct Kept { Draw d; float c[96][4], fixed[12][4]; std::vector<u8> data; std::vector<u16> index; std::vector<Box> quad; bool quads, cover; }; // quads: made of rectangles whose places are among the constants; cover: a shade over all of it
 struct List { std::vector<Kept*> all; size_t n = 0; void clear() { n = 0; } Kept& next() { if (n == all.size()) all.push_back(new Kept()); return *all[n++]; } };
-static List gLow, gUp; static bool gDone, gTitle, gGyro; bool gHudPutting, gHudHelp; static volatile int gState, gPage; static std::unordered_map<u64, Recipe> gRecipe; static float gShade, gCursor;
+static List gLow, gUp; static bool gDone, gTitle, gGyro; bool gHudPutting, gHudHelp, gHudHold; static volatile int gState, gPage; static std::unordered_map<u64, Recipe> gRecipe; static float gShade, gCursor;
 int hudPage() { return gHudOn ? gPage : -1; }
 int hudState() { return gHudOn ? gState : HUD_OTHER; }
 // the pieces while playing, about as the mod for one screen of Ocarina of Time has them: which part of the lower screen
 // (by a rectangle's middle), how large and where its corner comes to
-enum { ALL, MAP, RING, LOW }; // RING: only the round button, for I and II, which are square on the 3DS; LOW: higher while the picture has something in that corner
+enum { ALL, MAP, RING, LOW, AREA }; // AREA: the place's map, beside that of Termina; RING: only the round button, for I and II, which are square on the 3DS; LOW: higher while the picture has something in that corner
 struct Piece { float x0, y0, x1, y1, size, x, y; int kind; };
 #define ROUND 1.5f
 static const Piece kPlay[] = {
@@ -25,7 +25,7 @@ static const Piece kPlay[] = {
     {6, 6, 50, 50, .85f, 74 - 28 * .85f, 96 - 28 * .85f, ALL}, {6, 190, 50, 234, .85f, 74 - 28 * .85f, 188 - 212 * .85f, ALL}, // looking around, the ocarina
     {64, 38, 256, 200, 1.05f, 782 - 80 * 1.05f, 366 - 40 * 1.05f, MAP},
 };
-static const Piece kMap[] = {{64, 198, 262, 242, 1.7f, 960 / 2 - 162 * 1.7f, 544 - 238 * 1.7f, ALL}, {0, 198, 58, 242, 1.7f, 0, 544 - 240 * 1.7f, ALL}};
+static const Piece kMap[] = {{0, 0, 320, 186, 1.2f, 576, 257, AREA}, {64, 198, 262, 242, 1.7f, 960 / 2 - 162 * 1.7f, 544 - 238 * 1.7f, ALL}, {0, 198, 58, 242, 1.7f, 0, 544 - 240 * 1.7f, ALL}};
 static const Piece kTune[] = {{0, 0, 320, 240, 1.4f, 960 - 448, 544 - 336, ALL}};
 static const Piece kTitle[] = {{40, 100, 280, 150, 1.4f, 480 - 224, 418 - 128 * 1.4f, ALL}};
 static const float FULL = 544 / 240.f, SIDE = (960 - 320 * 544 / 240.f) / 2; // a menu over all of the height
@@ -62,13 +62,14 @@ template<class F> static void some(Kept& k, float W, float x, float y, float sx,
     static u16 at[6144]; if (k.index.size() > 6144) return; u32 n = 0; for (size_t j = 0; j < k.quad.size(); j++) if (wanted(k.quad[j])) { memcpy(at + n, &k.index[j * 6], 12); n += 6; } if (!n) return; Draw d = k.d; d.indices = at; d.count = n; place(d, W, x, y, sx, sy); put(d);
 }
 // pictures of our own: the cross, and what the buttons are called here
-enum { CROSS, ZL, ZR, TO_L, TO_R, HELP, OWN }; static int gOwn[OWN] = {-1, -1, -1, -1, -1, -1};
+enum { CROSS, ZL, ZR, TO_L, TO_R, HELP, PANEL, OWN }; static int gOwn[OWN] = {-1, -1, -1, -1, -1, -1, -1};
 static void ownMake() {
     if (gOwn[0] >= 0) return;
     for (int t = 0; t < OWN; t++) {
         static u32 px[128 * 64]; memset(px, 0, sizeof px); const int w = t == CROSS ? 64 : 128, h = 64;
         auto box = [&](float x0, float y0, float x1, float y1, float r, u32 c, u32 alpha) { for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { float X = x + .5f, Y = y + .5f, dx = X < x0 + r ? x0 + r - X : X > x1 - r ? X - x1 + r : 0, dy = Y < y0 + r ? y0 + r - Y : Y > y1 - r ? Y - y1 + r : 0, e = r + .5f - sqrtf(dx * dx + dy * dy); if (e <= 0) continue; if (e > 1) e = 1; u32& o = px[y * w + x]; u32 q = 0; for (int k = 0; k < 24; k += 8) q |= (u32)((o >> k & 255) * (1 - e) + (c >> k & 255) * e) << k; u32 al = (u32)(alpha * e), was = o >> 24; o = q | (al > was ? al : was) << 24; } };
         if (t == CROSS) { box(20, 2, 44, 62, 5, 0x181818, 230); box(2, 20, 62, 44, 5, 0x181818, 230); box(23, 5, 41, 59, 3, 0xC8D0D0, 230); box(5, 23, 59, 41, 3, 0xC8D0D0, 230); box(24, 24, 40, 40, 8, 0x909898, 230); }
+        else if (t == PANEL) box(0, 0, 128, 64, 3, 0x181410, 205);
         else if (t == ZL || t == ZR) textPut(px, w, h, t == ZL ? "ZL" : "ZR", 64, 48, 32, 0x20E8F8, 5);
         else { box(2, 4, 126, 60, 10, 0x202020, 255); box(5, 7, 123, 57, 8, 0x585858, 255); if (t == HELP) textPut(px, w, h, "SELECT ?", 64, 41, 18, 0xFFFFFF, 2); else { const float s = t == TO_L ? 1 : -1, m = 64 - 26 * s; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { const float u = (x + .5f - m) * s, v = fabsf(y + .5f - 32); if ((u > -20 && u < 0 && v < (u + 20) * .75f) || (u >= 0 && u < 14 && v < 5)) px[y * w + x] = 0xFFFFFFFF; } textPut(px, w, h, t == TO_L ? "L" : "R", 64 + 26 * s, 45, 26, 0xFFFFFF, 2); } }
         const u32* q = px; gOwn[t] = devTexture(-1, w, h, 1, &q);
@@ -81,6 +82,9 @@ static void own(int t, float x, float y, float w, float h) { // its middle and s
         Draw d = k.d; d.c = c; d.count = 6; d.sampler[0].texture = gOwn[t]; d.sampler[0].mip = 0; d.sampler[0].maxLevel = 0; d.sampler[0].magLinear = d.sampler[0].minLinear = 1; d.sampler[0].wrapS = d.sampler[0].wrapT = 0; place(d, 320, 0, 0, 3, FULL); put(d); return;
     }
 }
+static void cut(int x0, int y0, int x1, int y1) { gHudCutOn = true; gHudCut[0] = x0; gHudCut[1] = y0; gHudCut[2] = x1; gHudCut[3] = y1; }
+static bool large() { return gState == HUD_MAP && gHudHelp; }
+static bool area() { for (size_t i = 0; i < gLow.n; i++) if (!gLow.all[i]->quads && !gLow.all[i]->cover) return true; return false; } // (the game has a map of this place to show)
 void hudLower() {
     if (!gHudOn || gDone) return; gDone = true; gTitle = gGyro = false; gUp.clear(); gShade = 0; for (size_t i = 0; i < gLow.n; i++) if (gLow.all[i]->cover && gLow.all[i]->c[8][3] > gShade) gShade = gLow.all[i]->c[8][3];
     int s, page = -1; const bool leave = has(0, 204, 56, 36); const bool gear = has(262, 0, 56, 200);
@@ -93,22 +97,24 @@ void hudUpper() {
     if (!gHudOn || !gDone) return; int s = gState; if (s == HUD_OTHER && !gTitle) gState = s = HUD_OVER;
     if (s == HUD_BOOK || (s == HUD_OTHER && gHudHelp)) { for (size_t i = 0; i < gLow.n; i++) put(gLow.all[i]->d); return; } // (both screens, side by side)
     if (gShade > .4f) return; ownMake();
-    if (s == HUD_ITEMS || s == HUD_OTHER) for (size_t i = 0; i < gLow.n; i++) some(*gLow.all[i], 320, 0, 0, 3, FULL, back);
-    const Piece* pieces = s == HUD_PLAY ? kPlay : s == HUD_MAP ? kMap : s == HUD_TUNE ? kTune : s == HUD_TITLE ? kTitle : s == HUD_ITEMS || s == HUD_OVER || s == HUD_OTHER ? kFull : nullptr; const int count = !pieces ? 0 : s == HUD_PLAY ? sizeof kPlay / sizeof *kPlay : s == HUD_MAP ? 2 : 1;
+    const bool big = large(), map = s == HUD_MAP && !big && area(); if (map) own(PANEL, 768, 368, 384, 224);
+    if (s == HUD_ITEMS || s == HUD_OTHER || big) for (size_t i = 0; i < gLow.n; i++) some(*gLow.all[i], 320, 0, 0, 3, FULL, back);
+    const Piece* pieces = s == HUD_PLAY ? kPlay : s == HUD_MAP && !big ? kMap : s == HUD_TUNE ? kTune : s == HUD_TITLE ? kTitle : big || s == HUD_ITEMS || s == HUD_OVER || s == HUD_OTHER ? kFull : nullptr; const int count = !pieces ? 0 : s == HUD_PLAY ? sizeof kPlay / sizeof *kPlay : s == HUD_MAP && !big ? 3 : 1;
     for (size_t i = 0; i < gLow.n; i++) {
         Kept& k = *gLow.all[i]; if (k.cover) continue;
         for (int p = 0; p < count; p++) {
-            const Piece& q = pieces[p]; if (q.kind == MAP && !gHudMap) continue; const float y = q.y - (q.kind == LOW && gGyro ? 110 : 0);
+            const Piece& q = pieces[p]; if ((q.kind == MAP && !gHudMap) || (q.kind == AREA && !map)) continue; if (q.kind == AREA) cut(576, 256, 960, 480); else if (q.kind == MAP) cut(736, 320, 960, 544); else gHudCutOn = false; const float y = q.y - (q.kind == LOW && gGyro ? 110 : 0);
             if (q.kind == RING) { bool disc = false; for (const Box& b : k.quad) disc |= is(b, 276, 78, 38, 38); if (!disc) continue; } // (an item has the same place)
             if (k.quads) some(k, 320, q.x, y, q.size, q.size, [&](const Box& b) { const float X = b.x + b.w / 2, Y = b.y + b.h / 2; return !(back(b) || (s == HUD_PLAY && panel(b))) && X >= q.x0 && X < q.x1 && Y >= q.y0 && Y < q.y1 && (q.kind != RING || ring(b)); });
-            else if (q.kind == MAP || s != HUD_PLAY) { Draw d = k.d; place(d, 320, q.x, y, q.size, q.size); put(d); }
+            else if (q.kind == MAP || q.kind == AREA || (s != HUD_PLAY && pieces != kMap)) { Draw d = k.d; place(d, 320, q.x, y, q.size, q.size); put(d); }
         }
     }
+    gHudCutOn = false;
     if (s == HUD_PLAY) {
         own(CROSS, 74, 142, 50, 50); own(ZL, 822, 127, 42, 21); own(ZR, 880, 70, 42, 21); // (beside I and II)
         const float a = 1.6f; for (size_t i = 0; i < gUp.n; i++) some(*gUp.all[i], 400, 700 - 368 * a, 46 - 214 * a, a, a, [&](const Box& b) { return b.x > 300 && b.y > 150; });
     }
-    if (s == HUD_MAP) own(TO_L, 780, 505, 96, 48), own(TO_R, 890, 505, 96, 48); if (s == HUD_OTHER) own(HELP, 58, 40, 96, 48);
+    if (big) own(TO_L, 58, 505, 96, 48), own(TO_R, 902, 505, 96, 48), own(HELP, 58, 40, 96, 48); else if (s == HUD_MAP) { own(TO_L, 300, 36, 96, 48); own(TO_R, 405, 36, 96, 48); if (map) own(HELP, 510, 36, 96, 48); } if (s == HUD_OTHER) own(HELP, 58, 40, 96, 48);
     if (s == HUD_ITEMS) {
         if (gPage >= 0) own(TO_L, 58, 505, 96, 48), own(TO_R, 902, 505, 96, 48); own(HELP, 58, 40, 96, 48);
         if (gHudHelp) for (size_t i = 0; i < gUp.n; i++) some(*gUp.all[i], 400, 0, gCursor > 98 ? -148 * FULL : 0, 2.4f, FULL, [&](const Box& b) { return b.y > 145 && !back(b); });
@@ -124,7 +130,7 @@ int hudParts(HudPart* p) {
 bool hudTouch(float x, float y, u16* tx, u16* ty) {
     auto in = [&](float X, float Y) { if (X < 0 || Y < 0 || X >= 320 || Y >= 240) return false; *tx = (u16)X; *ty = (u16)Y; return true; };
     HudPart p[4]; int n = hudParts(p); for (int i = 0; i < n; i++) if (p[i].screen == 1) return in((x - p[i].to[0]) / p[i].to[2] * 320, (y - p[i].to[1]) / p[i].to[3] * 240);
-    const int s = gState; const bool play = s == HUD_PLAY; if (s == HUD_NONE) return false; const Piece* q = play ? kPlay : s == HUD_MAP ? kMap : s == HUD_TUNE ? kTune : s == HUD_TITLE ? kTitle : kFull; const int c = play ? sizeof kPlay / sizeof *kPlay : s == HUD_MAP ? 2 : 1;
+    const int s = gState; const bool play = s == HUD_PLAY; if (s == HUD_NONE) return false; const Piece* q = play ? kPlay : s == HUD_MAP && !large() ? kMap : s == HUD_TUNE ? kTune : s == HUD_TITLE ? kTitle : kFull; const int c = play ? sizeof kPlay / sizeof *kPlay : s == HUD_MAP && !large() ? 3 : 1;
     for (int i = play ? 7 : 0; i < c; i++) { float X = (x - q[i].x) / q[i].size, Y = (y - q[i].y) / q[i].size; if (X >= q[i].x0 && X < q[i].x1 && Y >= q[i].y0 && Y < q[i].y1) { if (q[i].kind == MAP) { if (!gHudMap) continue; X = 160; Y = 220; } return in(X, Y); } } // (I and II, the camera, the ocarina; the small map opens the large one)
     return false;
 }

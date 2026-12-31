@@ -30,7 +30,7 @@ static void still(const Draw& d) {
     struct Seen { u64 hash; u32 when; int frame; }; static std::unordered_map<u64, Seen> all; static u64 same, touched, changed, broken, fresh, bytes; static int last;
     for (int i = 0; i < d.streams; i++) { const Stream& s = d.stream[i]; if (!s.size) continue; u64 h = 7; const u8* b = s.at; for (u32 k = 0; k < s.size; k++) h = (h ^ b[k]) * 0x100000001b3ull; u64 key = (u64)(u32)(uintptr_t)s.at << 32 | s.size; auto it = all.find(key); if (it == all.end()) { fresh += s.size; all[key] = {h, gNotice, gFrameNow}; continue; }
         Seen& q = it->second; bool t = false; for (size_t j = gNotices.size(); j-- && gNotices[j][2] > q.when;) if (gNotices[j][0] < (u32)(uintptr_t)s.at + s.size && (u32)(uintptr_t)s.at < gNotices[j][1]) { t = true; break; }
-        if (h == q.hash) (t ? touched : same) += s.size; else if (t) changed += s.size; else { broken += s.size; static int said; if (said++ < 12) printf("BROKEN %p %u frame %d, seen in %d\n", s.at, s.size, gFrameNow, q.frame); } q = {h, gNotice, gFrameNow}; }
+        if (h == q.hash) (t ? touched : same) += s.size; else if (t) changed += s.size; else { broken += s.size; static int said; if (gFrameNow - q.frame <= 3 && said++ < 300) printf("BROKEN %p %u frame %d, seen in %d\n", s.at, s.size, gFrameNow, q.frame); } q = {h, gNotice, gFrameNow}; }
     if (gFrameNow >= last + 200) { printf("STILL frame %d: same %llu KB, noticed but the same %llu, changed %llu, changed with no notice %llu, new %llu; notices %u KB in %u\n", gFrameNow, same >> 10, touched >> 10, changed >> 10, broken >> 10, fresh >> 10, gNoticeBytes >> 10, gNotice); same = touched = changed = broken = fresh = 0; gNoticeBytes = 0; last = gFrameNow; }
 }
 void devDraw(const Draw& d) { static const bool st = getenv("STILL"); if (st) still(d); if (d.off < 0) { if (gTr[d.target]) { gPresents++; if (getenv("SEQ")) printf("seq %d present before a draw on %d, had %d %d draws%s%s\n", gFrameNow, d.target, gDr[0], gDr[1], gTr[0] ? " upper" : "", gTr[1] ? " lower" : ""); gTr[0] = gTr[1] = false; gDr[0] = gDr[1] = 0; } gDr[d.target]++; }
@@ -72,6 +72,7 @@ static void state() { // FULL=form: as late in a game, with something on each bu
     static const char* full = getenv("FULL"); if (full && gFrame >= gWarpAt - 100 && play() && gFrame % 100 == 0 && gFrame < gWarpAt + 1000000) { static bool once; if (!once) { once = true;
         for (int i = 0; i < 24; i++) place(0x775354)[i] = (u8)i, place(0x77536C)[i] = (u8)(0x32 + i); place(0x775316)[0] = 2; place(0x775317)[0] = 0x60; place(0x77531E)[0] = place(0x77531F)[0] = 1; *(u16*)place(0x775318) = 347; *(u32*)place(0x7753CC) = 0x12DB | 2 << 12; *(u32*)place(0x7753D0) = 0x00FFFFFF; memset(place(0x775390), 20, 24); memset(place(0x7753D4), 7, 10); memset(place(0x7753DE), 3, 9);
         u8* b = place(0x77532A); for (int f = 0; f < 4; f++) { static const u8 k[5] = {0, 1, 6, 9, 2}; for (int i = 1; i < 5; i++) b[f * 5 + i] = k[i]; } } }
+    static const char* poke = getenv("POKE"); if (poke && gFrame >= gWarpAt - 100 && gFrame % 20 == 0) { u32 o, n, v; if (sscanf(poke, "%x:%x:%x", &o, &n, &v) == 3) memset(save(o), (int)v, n); } // of the saved game: from, how many, with what
     static const char* touches = getenv("TOUCH"); if (touches) for (const char* q = touches; *q;) { int f, x, y, n, z = 0; if (sscanf(q, "%d:%d:%d:%d%n", &f, &x, &y, &n, &z) != 4) break; if (gFrame >= f && gFrame < f + n) { gTouch = true; gTouchX = (u16)x; gTouchY = (u16)y; } q += z; if (*q == ',') q++; }
 }
 static void monkey() { // plays, always alike
@@ -88,8 +89,9 @@ static void shut();
 void gpuVblank() {
     shut();
     if (gLists) { printf("%4d: %u lists %u bytes %016llx read %llu\n", gFrame, gLists, gBytes, (unsigned long long)gHash, (unsigned long long)gRead); fflush(stdout); }
+    { extern u32 gHashed; static u32 sum; sum += gHashed; gHashed = 0; if (gFrame % 100 == 0) { printf("HASHED frame %d: %u KB a frame of the screen\n", gFrame, sum / 102400); sum = 0; } }
     gLists = gBytes = 0; gHash = 0xcbf29ce484222325ull; gFrame++; monkey(); state(); walk();
-    static int kept; if (gDump && ++kept == 2) { fclose(gDump); gDump = nullptr; kept = 0; } // (a frame is two of these)
+    static int kept; static const int most = getenv("DUMPS") ? atoi(getenv("DUMPS")) : 2; if (gDump && ++kept == most) { fclose(gDump); gDump = nullptr; kept = 0; } // (a frame is two of these)
     static const int from = getenv("FROM") ? atoi(getenv("FROM")) : 0; if (gDumpAt > 0 && gFrame >= from && gFrame % gDumpAt == 0) { { char n[32]; snprintf(n, sizeof n, "frame%d.bin", gFrame); gDump = fopen(n, "wb"); } fwrite(gLinear.at, 1, gLinear.size, gDump); fwrite(gVram.at, 1, gVram.size, gDump); fwrite(&gPica, 1, sizeof gPica, gDump); }
     if (gFrame >= gStop) {
         if (getenv("STACKS")) { void stackUse(); stackUse(); } keepState(); if (gWave) fclose(gWave); fflush(stdout); _exit(0); }

@@ -7,6 +7,7 @@
 #include <map>
 #include <unordered_map>
 #include <vector>
+u32 gHashed; // bytes of textures that were looked at again
 static u64 hash(const void* p, size_t n, u64 h) { const u32* w = (const u32*)p; for (n /= 4; n--;) { h = (h ^ *w++) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; } return h; }
 
 // ---- textures
@@ -14,7 +15,8 @@ struct Big { int id; u32 seen, refs, bytes; }; static std::unordered_map<u64, Bi
 struct Texture { u32 at, size, w, h, format, levels; int id; u64 hash; u32 seen, checked; Big* big; u64 bigKey; u32 changed; };
 static std::unordered_map<u64, Texture> gTextures; static u32 gFrame = 1, gTouch = 1;
 struct Touched { u32 at, end, when; }; static std::vector<Touched> gTouched;
-void renderTouched(u32 pa, u32 size) { gTouch++; if (gTouched.size() > 256) gTouched.erase(gTouched.begin(), gTouched.begin() + 128), gTouched[0] = {0, ~0u, gTouch}; if (!gTouched.empty() && gTouched.back().at <= pa && gTouched.back().end >= pa + size) { gTouched.back().when = gTouch; return; } gTouched.push_back({pa, pa + size, gTouch}); }
+static void offTouched(u32 pa, u32 size);
+void renderTouched(u32 pa, u32 size) { gTouch++; offTouched(pa, size); if (gTouched.size() > 256) gTouched.erase(gTouched.begin(), gTouched.begin() + 128), gTouched[0] = {0, ~0u, gTouch}; if (!gTouched.empty() && gTouched.back().at <= pa && gTouched.back().end >= pa + size) { gTouched.back().when = gTouch; return; } gTouched.push_back({pa, pa + size, gTouch}); }
 static bool touchedSince(u32 at, u32 size, u32 when) { for (size_t i = gTouched.size(); i-- && gTouched[i].when > when;) if (gTouched[i].at < at + size && at < gTouched[i].end) return true; return false; }
 bool renderStill(u32 pa, u32 size, u32& when) { const bool s = when && (when == gTouch || !touchedSince(pa, size, when)); when = gTouch; return s; }
 static const u8 kBits[16] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8, 0, 0};
@@ -58,12 +60,13 @@ void decodeTexture(const u8* p, u32 format, u32 w, u32 h, u32* out) {
 }
 // what is drawn or copied somewhere that is no screen, for use as a texture
 struct Off { u32 at, w, h, size; int id; u32 stamp; bool good; }; static std::vector<Off> gOff; static u32 gMain;
+static void offTouched(u32 pa, u32 size) { for (Off& o : gOff) if (o.good && o.at < pa + size && pa < o.at + o.size) o.good = false; } // (at once: the list of what was touched forgets the oldest, and one can be made once and used for long)
 static Off& off(u32 at, u32 w, u32 h) {
     u32 k = 8; while (k < h) k *= 2; h = k; for (Off& o : gOff) if (o.at == at && o.w == w && o.h == h) return o; else if (o.at < at + w * h * 4 && at < o.at + o.size) o.good = false;
     gOff.push_back({at, w, h, w * h * 4, devTarget(w, h), 0, false}); return gOff.back();
 }
 static int texture(u32 at, u32 w, u32 h, u32 format, u32 levels) {
-    for (Off& o : gOff) if (o.good && o.at == at && o.w == w && o.h == h) { if (touchedSince(at, o.size, o.stamp)) o.good = false; else return o.id; }
+    for (Off& o : gOff) if (o.good && o.at == at && o.w == w && o.h == h) return o.id;
     if (format > 13 || w < 8 || h < 8) { printf("DROP texture %x %d %d %d\n", at, w, h, format); return -1; }
     while (levels > 1 && ((w >> (levels - 1)) < 8 || (h >> (levels - 1)) < 8)) levels--;
     u32 size = 0; for (u32 l = 0; l < levels; l++) size += (w >> l) * (h >> l) * kBits[format] / 8;
@@ -71,7 +74,7 @@ static int texture(u32 at, u32 w, u32 h, u32 format, u32 levels) {
     u64 key = (u64)at << 32 | (u64)(w / 8) << 20 | (h / 8) << 8 | format << 4 | (gTextHd && format == 11) << 3 | levels; auto it = gTextures.find(key);
     if (it != gTextures.end()) {
         Texture& t = it->second; t.seen = gFrame; if (t.big) t.big->seen = gFrame; if (t.checked == gTouch || !touchedSince(at, size, t.checked)) { t.checked = gTouch; return t.id; }
-        t.checked = gTouch; u64 x = hash(p, size, 1); if (x == t.hash) return t.id; t.hash = x;
+        t.checked = gTouch; gHashed += size; u64 x = hash(p, size, 1); if (x == t.hash) return t.id; t.hash = x;
     } else { Texture t = {at, size, w, h, format, levels, -1, hash(p, size, 1), gFrame, gTouch, nullptr, 0, 0}; it = gTextures.emplace(key, t).first; }
     Texture& t = it->second; const bool big = w * h >= 65536; u64 bk = 0;
     if (big) {

@@ -86,15 +86,16 @@ void hostInput() {
     }
     // all on one screen: what the 3DS has only on the glass has a button. L and R go through the menus as in the mod for
     // Ocarina of Time: the one that is open is left, and the next one touched as soon as the lower screen is as while playing
-    static u32 last; const u32 down = c.buttons & ~last; last = c.buttons; static u64 until, next, end; static u16 x, y; static int goal = -1; const int state = one ? hudState() : -1, page = one ? hudPage() : -1; const u64 t1 = now();
-    static const u16 kAt[4][2] = {{28, 120}, {160, 220}, {105, 222}, {215, 222}}; auto press = [&](u16 X, u16 Y) { x = X; y = Y; until = t1 + 100000; next = t1 + 350000; }; auto go = [&](int g) { goal = g & 3; end = t1 + 3000000; next = 0; };
+    static u32 last; const u32 down = c.buttons & ~last; last = c.buttons; static u64 until, next, end; static u16 x, y; static int goal = -1; static bool left; const int state = one ? hudState() : -1, page = one ? hudPage() : -1; const u64 t1 = now();
+    static const u16 kAt[4][2] = {{28, 120}, {160, 220}, {105, 222}, {215, 222}}; auto press = [&](u16 X, u16 Y) { x = X; y = Y; until = t1 + 100000; next = t1 + 350000; }; auto go = [&](int g) { goal = g & 3; end = t1 + 3000000; next = 0; left = false; gHudHelp = false; };
     if (state == HUD_PLAY) { gPad &= ~8u; if (down & SCE_CTRL_START) press(215, 222); else if (down & SCE_CTRL_UP) press(28, 28); else if (down & SCE_CTRL_DOWN) press(28, 212); else if (down & SCE_CTRL_LEFT) press(28, 120); else if (down & SCE_CTRL_RIGHT) press(160, 220); }
     else if (page >= 0) { gPad &= ~0x300u; if (down & SCE_CTRL_LTRIGGER) go(page + 3); else if (down & SCE_CTRL_RTRIGGER) go(page + 1); }
-    if (state == HUD_ITEMS || state == HUD_OTHER) { gPad &= ~4u; if (down & SCE_CTRL_SELECT) gHudHelp = !gHudHelp; }
+    if (state == HUD_ITEMS || state == HUD_OTHER || state == HUD_MAP) { gPad &= ~4u; if (down & SCE_CTRL_SELECT) gHudHelp = !gHudHelp; }
     if (goal >= 0) {
-        if (page == goal || t1 > end || state == -1) goal = -1; else if (t1 >= next) { if (state == HUD_PLAY) press(kAt[goal][0], kAt[goal][1]); else if (page >= 2 && goal >= 2) press(goal == 2 ? 112 : 212, 224); else if (page >= 0) next = t1 + 400000; }
+        if (page == goal || t1 > end || state == -1) goal = -1; else if (t1 >= next || (left && state == HUD_PLAY)) { left = false; if (state == HUD_PLAY) press(kAt[goal][0], kAt[goal][1]); else if (page >= 2 && goal >= 2) press(goal == 2 ? 112 : 212, 224); else if (page >= 0) next = t1 + 400000, left = true; }
         if (goal >= 0 && page >= 0 && !(page >= 2 && goal >= 2) && next > t1 + 280000) gPad |= 2; // (B, for a moment)
     }
+    gHudHold = goal >= 0 && !(page >= 2 && goal >= 2);
     if (until > now()) { gTouch = true; gTouchX = x; gTouchY = y; }
 }
 // the GPU's work: a thread of its own does it, in the order it was given, while the program goes on as on the 3DS
@@ -115,11 +116,13 @@ static int worker(SceSize, void*) {
     }
     return 0;
 }
+static volatile bool gAsking;
 // the keyboard of the 3DS's system is the Vita's; the program waits meanwhile
 std::string hostText(const std::string& hint, const std::string& was, int most, bool& taken) {
     auto wide = [](const std::string& t, SceWChar16* o, int n) { int k = 0; for (size_t i = 0; i < t.size() && k < n;) { u32 c = (u8)t[i++]; if (c >= 0xE0 && i + 1 < t.size()) { c = (c & 15) << 12 | ((u8)t[i] & 63) << 6 | ((u8)t[i + 1] & 63); i += 2; } else if (c >= 0xC0 && i < t.size()) c = (c & 31) << 6 | ((u8)t[i++] & 63); o[k++] = (SceWChar16)c; } o[k] = 0; };
     static SceWChar16 title[SCE_IME_DIALOG_MAX_TITLE_LENGTH + 1], first[SCE_IME_DIALOG_MAX_TEXT_LENGTH + 1], text[SCE_IME_DIALOG_MAX_TEXT_LENGTH + 1]; wide(hint, title, SCE_IME_DIALOG_MAX_TITLE_LENGTH < 60 ? SCE_IME_DIALOG_MAX_TITLE_LENGTH : 60); wide(was, first, most); memset(text, 0, sizeof text);
     static bool set; if (!set) { set = true; SceCommonDialogConfigParam c; sceCommonDialogConfigParamInit(&c); int v = 0; sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_LANG, &v); c.language = (SceSystemParamLang)v; sceAppUtilSystemParamGetInt(SCE_SYSTEM_PARAM_ID_ENTER_BUTTON, &v); c.enterButtonAssign = (SceSystemParamEnterButtonAssign)v; int e = sceCommonDialogSetConfigParam(&c); if (e < 0) say("dialogs: %08x\n", e); }
+    struct Asking { Asking() { gAsking = true; } ~Asking() { gAsking = false; } } asking;
     SceImeDialogParam p; sceImeDialogParamInit(&p); p.type = SCE_IME_TYPE_DEFAULT; p.title = title; p.maxTextLength = most; p.initialText = first; p.inputTextBuffer = text; int e = sceImeDialogInit(&p); say("keyboard: %08x\n", e);
     if (e < 0) { taken = true; return was.empty() ? "Link" : was; }
     while (sceImeDialogGetStatus() == SCE_COMMON_DIALOG_STATUS_RUNNING) { give({{102}}); sceKernelWaitSema(gDialog, 1, nullptr); }
@@ -128,7 +131,13 @@ std::string hostText(const std::string& hint, const std::string& was, int most, 
     if (o.empty()) taken = false; return o;
 }
 void gpuSwap(int, const u32*) {}
+static volatile u32 gBeats; extern volatile u32 gLastCall, gLastSite;
+static int watch(SceSize, void*) { // the program waits for something for ever: where
+    u32 was = 0, still = 0, call = 0; for (;;) { sceKernelDelayThread(2000000); if (gBeats != was || gAsking || gText) { was = gBeats; still = 0; continue; } if (++still == 3) say("stuck: %u pictures' times so far; the last call %02x at %06x; GPU's work %u of %u\n", gBeats, gLastCall, gLastSite, (u32)gWorkOut, (u32)gWorkIn); else if (still > 3 && call != gLastSite && still < 12) say("still stuck: call %02x at %06x\n", gLastCall, gLastSite); call = gLastSite; }
+    return 0;
+}
 void gpuVblank() {
+    gBeats++;
     give({{101}}); static u32 n; static u64 last, idle; u64 t = now(); static u32 shown; if (++n % 60 == 0) { static u64 l; u32 f = gGpu.frames; if (f >= shown && t > l) menuSetFps((int)((f - shown) * 1000000.0 / (t - l) + 0.5)); shown = f; l = t; }
     if (n % 600 == 0) {
         GpuTimes g = gGpu; AudioTimes a = gAudio; double s = (t - last) / 1e6, f = g.frames ? g.frames : 1; memset(&gGpu, 0, sizeof gGpu); gGpu.textureKb = g.textureKb; memset(&gAudio, 0, sizeof gAudio); shown = 0;
@@ -153,7 +162,7 @@ int main() {
     scePowerSetArmClockFrequency(444); scePowerSetBusClockFrequency(222); scePowerSetGpuClockFrequency(222); scePowerSetGpuXbarClockFrequency(166);
     sceIoMkdir("ux0:data", 0777); sceIoMkdir(DIR, 0777); for (const char* n : {"/mm3d_log.txt", "/mm3d_out.txt"}) sceIoRemove((std::string(DIR) + n).c_str());
     psvDebugScreenInit(); gLog = sceIoOpen(DIR "/mm3d_log.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777); freopen(DIR "/mm3d_out.txt", "w", stdout); setvbuf(stdout, nullptr, _IONBF, 0);
-    say("mm3d-vita, test 5\n\n");
+    say("mm3d-vita, test 6\n\n");
     static std::string rom = find(); if (rom.empty()) { say("No game: put your own copy (.3ds or .cci, decrypted) in " DIR "\n"); hostEnd(1); }
     say("game: %s\n", rom.c_str()); gSaves = DIR "/saves";
     if (!memoryInit()) { say("no memory\n"); hostEnd(2); }
@@ -163,5 +172,5 @@ int main() {
     say("loaded in %.1f s\n", now() / 1e6); sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG); sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START); sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START); sceIoMkdir(DIR "/saves", 0777);
     gLanguage = menuLanguage() ? menuLanguage() : systemLanguage(); say("language: %d\n", gLanguage);
     gDialog = sceKernelCreateSema("dialog", 0, 0, 1, nullptr); gWake = sceKernelCreateSema("wake", 0, 0, 1, nullptr); gReadGo = sceKernelCreateSema("read", 0, 0, 64, nullptr); gWorkGo = sceKernelCreateSema("work", 0, 0, 300, nullptr);
-    gpuInit(); start("files", reader, SCE_KERNEL_CPU_MASK_USER_2, 10, 64 << 10); start("picture", worker, SCE_KERNEL_CPU_MASK_USER_1, 0, 512 << 10); audioInit(); gText = false; kernelRun(); hostEnd(5);
+    gpuInit(); start("files", reader, SCE_KERNEL_CPU_MASK_USER_2, 10, 64 << 10); start("picture", worker, SCE_KERNEL_CPU_MASK_USER_1, 0, 512 << 10); audioInit(); start("watch", watch, SCE_KERNEL_CPU_MASK_USER_2, 5, 16 << 10); gText = false; kernelRun(); hostEnd(5);
 }

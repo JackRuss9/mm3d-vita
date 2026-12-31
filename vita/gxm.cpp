@@ -278,7 +278,7 @@ void devDraw(const Draw& d) {
     }
     const u64 t1 = sceKernelGetProcessTimeWide(); gGpu.findUs += (u32)(t1 - t0); u32 lo = ~0u, hi = 0, n; u16* ix; u8* vb;
     // what stays as it is in the program's memory is put together once, and kept while it is drawn
-    Kept* kept = nullptr; if (!d.own && gKeptAll) {
+    Kept* kept = nullptr; if (!d.own && gKeptAll && menuKeep()) {
         u64 key = mix(vk, d.indicesPa); key = mix(key, d.count << 2 | d.wide << 1 | (d.indices != nullptr)); for (int i = 0; i < d.streams; i++) key = mix(mix(key, d.stream[i].pa), d.stream[i].size); for (int i = 0; i < d.attributes; i++) key = mix(key, d.attribute[i].stream << 16 | d.attribute[i].offset);
         kept = &gKept[key]; bool still = kept->frame + 2 >= gFrameNo; if (d.indices && !renderStill(d.indicesPa, d.count << d.wide, kept->when[8])) still = false; for (int i = 0; i < d.streams; i++) if (!renderStill(d.stream[i].pa, d.stream[i].size, kept->when[i < 8 ? i : 7])) still = false; if (d.streams > 8) still = false;
         kept->frame = gFrameNo; if (!still) { if (kept->vb) keptDrop(*kept); if (kept->seen) kept->changes++; kept->seen = 1; } else kept->seen++;
@@ -307,6 +307,7 @@ void devDraw(const Draw& d) {
     float x0 = (1 - d.view[1] - d.view[3]) * w, y0 = (1 - d.view[0] - d.view[2]) * h, vw = d.view[3] * w, vh = d.view[2] * h;
     if (d.off >= 0) { const OffT& o = gOffs[d.off]; w = o.w; h = o.h; x0 = d.view[0] * w; y0 = (1 - d.view[1] - d.view[3]) * h; vw = d.view[2] * w; vh = d.view[3] * h; }
     sceGxmSetViewport(gCtx, x0 + vw / 2, vw / 2, y0 + vh / 2, -vh / 2, 0.5f, 0.5f);
+    const bool cut = gHudCutOn && gHudPutting; if (cut) sceGxmSetRegionClip(gCtx, SCE_GXM_REGION_CLIP_OUTSIDE, gHudCut[0], gHudCut[1], gHudCut[2] - 1, gHudCut[3] - 1);
     sceGxmSetVertexProgram(gCtx, vp); sceGxmSetFragmentProgram(gCtx, fp);
     sceGxmSetCullMode(gCtx, d.cull == 1 ? SCE_GXM_CULL_CCW : d.cull == 2 ? SCE_GXM_CULL_CW : SCE_GXM_CULL_NONE);
     static const SceGxmDepthFunc kD[8] = {SCE_GXM_DEPTH_FUNC_NEVER, SCE_GXM_DEPTH_FUNC_ALWAYS, SCE_GXM_DEPTH_FUNC_EQUAL, SCE_GXM_DEPTH_FUNC_NOT_EQUAL, SCE_GXM_DEPTH_FUNC_LESS, SCE_GXM_DEPTH_FUNC_LESS_EQUAL, SCE_GXM_DEPTH_FUNC_GREATER, SCE_GXM_DEPTH_FUNC_GREATER_EQUAL};
@@ -323,7 +324,7 @@ void devDraw(const Draw& d) {
     }
     if (d.fogTexture >= 0) sceGxmSetFragmentTexture(gCtx, 3, &gTex[d.fogTexture].t); if (d.edgeTexture >= 0) sceGxmSetFragmentTexture(gCtx, 6, &gTex[d.edgeTexture].t); if (d.rimTexture >= 0) sceGxmSetFragmentTexture(gCtx, 5, &gTex[d.rimTexture].t); if (d.lightTexture >= 0) sceGxmSetFragmentTexture(gCtx, 4, &gTex[d.lightTexture].t);
     sceGxmSetVertexStream(gCtx, 0, vb); static const SceGxmPrimitiveType kP[3] = {SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_PRIMITIVE_TRIANGLE_STRIP, SCE_GXM_PRIMITIVE_TRIANGLE_FAN};
-    int e = sceGxmDraw(gCtx, kP[d.prim], SCE_GXM_INDEX_FORMAT_U16, ix, d.count); if (e < 0) { static int said; if (said++ < 5) say("draw: %08x\n", e); }
+    int e = sceGxmDraw(gCtx, kP[d.prim], SCE_GXM_INDEX_FORMAT_U16, ix, d.count); if (cut) sceGxmSetRegionClip(gCtx, SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0); if (e < 0) { static int said; if (said++ < 5) say("draw: %08x\n", e); }
 }
 
 // ---- the picture
@@ -349,8 +350,9 @@ void gpuPresent(bool dialog) { // (dialog: the last picture again, with the syst
     }
     gSlotFrame[gSlot] = gFrameNo; endScene(gFrameNo);
     if (dialog) { SceCommonDialogUpdateParam u; memset(&u, 0, sizeof u); u.renderTarget.colorSurfaceData = gShow[gBack].data; u.renderTarget.surfaceType = SCE_GXM_COLOR_SURFACE_LINEAR; u.renderTarget.colorFormat = SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR; u.renderTarget.width = 960; u.renderTarget.height = 544; u.renderTarget.strideInPixels = 960; u.displaySyncObject = gShow[gBack].sync; sceCommonDialogUpdate(&u); }
-    sceGxmPadHeartbeat(&gShow[gBack].color, gShow[gBack].sync);
-    void* a = gShow[gBack].data; sceGxmDisplayQueueAddEntry(gShow[gFront].sync, gShow[gBack].sync, &a); gFront = gBack; gBack = (gBack + 1) % 3;
+    if (dialog || !gHudHold) { // (held: the picture is made as ever, and nobody sees it)
+        sceGxmPadHeartbeat(&gShow[gBack].color, gShow[gBack].sync); void* a = gShow[gBack].data; sceGxmDisplayQueueAddEntry(gShow[gFront].sync, gShow[gBack].sync, &a); gFront = gBack; gBack = (gBack + 1) % 3;
+    }
     keptOld(); gGpu.keptKb = gKeptBytes >> 10; gHudOn = menuLower() == 3; gHudMap = menuMap(); gTextHd = menuText(); renderFrame(); if (gTexBytes > gArenaSize / 100 * 80) renderFree(150, gTexBytes - gArenaSize / 100 * 65); gFrameNo++; gSlot = (gSlot + 1) % 3; gRingAt = 0; // the next part of the vertices' memory: when the GPU is through with it
     while (gSlotFrame[gSlot] && (s32)(gNotes[gSlot] - gSlotFrame[gSlot]) < 0) { SceGxmNotification w = {(unsigned int*)gNotes + gSlot, gSlotFrame[gSlot]}; if (sceGxmNotificationWait(&w) < 0) break; }
     size_t k = 0; for (auto& g : gGone) if (g.frame + 3 < gFrameNo) sceClibMspaceFree(gArena, g.p); else gGone[k++] = g; gGone.resize(k);
