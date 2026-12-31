@@ -235,19 +235,19 @@ static void meet(bool vertex) { // one that is not in it: kept in a file, for th
     const Recipe& q = recipeNow(vertex); if (gListed.count(q.key)) return; gListed[q.key] = true; std::string l = recipeLine(q) + "\n"; SceUID f = sceIoOpen("ux0:data/mm3d/mm3d_new_shaders.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0777); if (f >= 0) { sceIoWrite(f, l.data(), l.size()); sceIoClose(f); }
 }
 static void prepare() {
-    std::vector<Recipe> all; std::vector<std::string> names; FILE* f = fopen("app0:shaders.txt", "r"); char b[1024]; Recipe q; int listed = 0;
-    if (f) { while (fgets(b, sizeof b, f)) if (recipeRead(b, q)) { gListed[q.key] = true; listed++; std::string n = fileOf(kHead + textFor(q), q.vertex); if (std::find(names.begin(), names.end(), n) == names.end() && !fileThere(n)) { all.push_back(q); names.push_back(n); } } fclose(f); }
-    say("shaders: %d in the list, %u to make\n", listed, (u32)all.size()); if (all.empty()) return;
+    std::vector<Recipe> all, rest; std::vector<std::string> names; FILE* f = fopen("app0:shaders.txt", "r"); char b[1024]; Recipe q; int listed = 0;
+    if (f) { while (fgets(b, sizeof b, f)) if (const bool plus = b[0] == '+'; recipeRead(b + plus, q)) { /* (+: likely, not met yet: made while playing) */ gListed[q.key] = true; listed++; std::string n = fileOf(kHead + textFor(q), q.vertex); if (std::find(names.begin(), names.end(), n) == names.end() && !fileThere(n)) { (plus ? rest : all).push_back(q); names.push_back(n); } } fclose(f); }
+    say("shaders: %d in the list, %u to make now, %u while playing\n", listed, (u32)all.size(), (u32)rest.size());
     u64 t0 = sceKernelGetProcessTimeWide(); u32 i = 0; int k = 0;
     for (; i < all.size(); i++) {
         u32* p = (u32*)gShow[k].data; memset(p, 0, 960 * 544 * 4); u64 t = sceKernelGetProcessTimeWide() - t0; snprintf(b, sizeof b, "PREPARING THE GRAPHICS: %u OF %u", i + 1, (u32)all.size()); menuText(p, 270, 220, 0xFFFFFFFF, b);
         menuText(p, 270, 250, 0xFFB0B0B0, "ONLY AT THE FIRST START. THE GAME IS SMOOTH LATER."); if (i > 5) { snprintf(b, sizeof b, "ABOUT %u MINUTES LEFT.  START: PLAY NOW, THE REST MEANWHILE", (u32)(t * (all.size() - i) / i / 60000000) + 1); menuText(p, 190, 280, 0xFFB0B0B0, b); }
         for (int y = 320; y < 328; y++) for (int x = 230; x < 730; x++) p[y * 960 + x] = (u32)(x - 230) * all.size() < i * 500 ? 0xFF60E060 : 0xFF404040;
         SceDisplayFrameBuf d; memset(&d, 0, sizeof d); d.size = sizeof d; d.base = p; d.pitch = 960; d.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8; d.width = 960; d.height = 544; sceDisplaySetFrameBuf(&d, SCE_DISPLAY_SETBUF_NEXTFRAME); k ^= 1;
-        SceGxmProgram* x = compileNow(names[i], kHead + textFor(all[i]), all[i].vertex); free(x);
+        SceGxmProgram* x = compileNow(fileOf(kHead + textFor(all[i]), all[i].vertex), kHead + textFor(all[i]), all[i].vertex); free(x);
         SceCtrlData c; if (sceCtrlPeekBufferPositive(0, &c, 1) >= 0 && c.buttons & SCE_CTRL_START) { i++; break; }
     }
-    gLater.assign(all.begin() + i, all.end()); std::reverse(gLater.begin(), gLater.end()); say("shaders: %u made in %u s\n", i, (u32)((sceKernelGetProcessTimeWide() - t0) / 1000000)); gLaterGo = true;
+    gLater.assign(all.begin() + i, all.end()); gLater.insert(gLater.end(), rest.begin(), rest.end()); std::reverse(gLater.begin(), gLater.end()); say("shaders: %u made in %u s\n", i, (u32)((sceKernelGetProcessTimeWide() - t0) / 1000000)); gLaterGo = true;
 }
 
 // ---- draws
@@ -263,7 +263,7 @@ void devDraw(const Draw& d) {
     if (d.off < 0 && d.target == 1 && menuLower() == 2) { gClear = false; return; } // nobody sees it
     if (hudTake(d)) return;
     static std::unordered_map<u64, Program> gV, gF; static std::unordered_map<u64, SceGxmVertexProgram*> gVp; static std::unordered_map<u64, SceGxmFragmentProgram*> gFp;
-    static bool prepared; if (!prepared) { prepared = true; prepare(); } // (the program's own vertex program is there by now)
+    static bool prepared; if (!prepared) { prepared = true; gGpu.preparing = 1; prepare(); gGpu.preparing = 0; } // (the program's own vertex program is there by now)
     const u64 t0 = sceKernelGetProcessTimeWide(); auto v = gV.find(d.vsKey); if (v == gV.end()) { meet(true); const Recipe q = recipeNow(true); v = gV.emplace(d.vsKey, program(true, textFor(q), &q)).first; }
     auto f = gF.find(d.fsKey); if (f == gF.end()) { meet(false); const Recipe q = recipeNow(false); f = gF.emplace(d.fsKey, program(false, textFor(q), &q)).first; }
     if (v->second.wait) { if (v->second.wait != gMade + 1) { Recipe q = recipeNow(true); q.key = 0; v->second = program(true, textFor(q), &q); } if (v->second.wait) return; } // (not drawn until it is made)

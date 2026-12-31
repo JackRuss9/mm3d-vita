@@ -123,3 +123,5 @@ ADPCM, filters, mixing, delay) is written again and runs on another core.
 - GXM does not cut at the viewport, and by tiles only at the region. `gHudCut` is for the small map and the place's map.
 - From one menu to the next the game shows the place for a moment. The last picture stays meanwhile (`gHudHold`).
 - `vita/main.cpp` has a thread that writes down where the program is if its pictures stop.
+- A shader that is not in the list is made while playing, and what needs it is not drawn until then. The thread that makes
+  them only began after a start with something to prepare: from the second start on, new things were never seen.

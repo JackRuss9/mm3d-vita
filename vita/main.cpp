@@ -130,7 +130,7 @@ std::string hostText(const std::string& hint, const std::string& was, int most, 
 void gpuSwap(int, const u32*) {}
 static volatile u32 gBeats; extern volatile u32 gLastCall, gLastSite;
 static int watch(SceSize, void*) { // the program waits for something for ever: where
-    u32 was = 0, still = 0, call = 0; for (;;) { sceKernelDelayThread(2000000); if (gBeats != was || gAsking || gText) { was = gBeats; still = 0; continue; } if (++still == 3) say("stuck: %u pictures' times so far; the last call %02x at %06x; GPU's work %u of %u\n", gBeats, gLastCall, gLastSite, (u32)gWorkOut, (u32)gWorkIn); else if (still > 3 && call != gLastSite && still < 12) say("still stuck: call %02x at %06x\n", gLastCall, gLastSite); call = gLastSite; }
+    u32 was = 0, still = 0, call = 0; for (;;) { sceKernelDelayThread(2000000); if (gBeats != was || gAsking || gText || gGpu.preparing) { was = gBeats; still = 0; continue; } if (++still == 3) say("stuck: %u pictures' times so far; the last call %02x at %06x; GPU's work %u of %u\n", gBeats, gLastCall, gLastSite, (u32)gWorkOut, (u32)gWorkIn); else if (still > 3 && call != gLastSite && still < 12) say("still stuck: call %02x at %06x\n", gLastCall, gLastSite); call = gLastSite; }
     return 0;
 }
 void gpuVblank() {
@@ -159,7 +159,7 @@ int main() {
     scePowerSetArmClockFrequency(444); scePowerSetBusClockFrequency(222); scePowerSetGpuClockFrequency(222); scePowerSetGpuXbarClockFrequency(166);
     sceIoMkdir("ux0:data", 0777); sceIoMkdir(DIR, 0777); for (const char* n : {"/mm3d_log.txt", "/mm3d_out.txt"}) sceIoRemove((std::string(DIR) + n).c_str());
     psvDebugScreenInit(); gLog = sceIoOpen(DIR "/mm3d_log.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777); freopen(DIR "/mm3d_out.txt", "w", stdout); setvbuf(stdout, nullptr, _IONBF, 0);
-    say("mm3d-vita, test 7\n\n");
+    say("mm3d-vita, test 8\n\n");
     static std::string rom = find(); if (rom.empty()) { say("No game: put your own copy (.3ds or .cci, decrypted) in " DIR "\n"); hostEnd(1); }
     say("game: %s\n", rom.c_str()); gSaves = DIR "/saves";
     if (!memoryInit()) { say("no memory\n"); hostEnd(2); }
