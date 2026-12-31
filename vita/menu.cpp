@@ -10,12 +10,12 @@
 struct Item { const char *key, *label; const char* const* names; int count, def, value; bool next; };
 static const char* const kLanguage[] = {"AUTO (THE CONSOLE'S)", "ENGLISH", "ESPANOL", "FRANCAIS"};
 static const char* const kOnOff[] = {"OFF", "ON"}; static const char* const kShape[] = {"5:3 (THE 3DS'S)", "16:9 (WHOLE SCREEN)"};
-static const char* const kLower[] = {"SMALL, IN A CORNER", "LARGE", "HIDDEN"};
+static const char* const kLower[] = {"SMALL, IN A CORNER", "LARGE", "HIDDEN", "ALL ON ONE SCREEN"};
 static const char* const kTouch[] = {"OFF", "FRONT TOUCH: LEFT, RIGHT", "REAR TOUCH: LEFT, RIGHT", "FRONT AND REAR TOUCH"};
-enum { GYRO, LANGUAGE, LOWER, SHAPE, FPS, TRIGGERS, COUNT };
-static Item gItems[COUNT] = {{"gyroscope", "GYROSCOPE", kOnOff, 2, 1, 1}, {"language", "LANGUAGE (NEXT START)", kLanguage, 4, 0, 0}, {"lower_screen", "LOWER SCREEN", kLower, 3, 0, 0}, {"screen", "SCREEN", kShape, 2, 1, 1}, {"show_fps", "SHOW FPS", kOnOff, 2, 0, 0}, {"zl_zr", "ZL AND ZR", kTouch, 4, 2, 2}};
+enum { GYRO, TEXT, LANGUAGE, LOWER, SHAPE, FPS, MAP, TRIGGERS, COUNT };
+static Item gItems[COUNT] = {{"gyroscope", "GYROSCOPE", kOnOff, 2, 1, 1}, {"hd_text", "HD TEXT", kOnOff, 2, 1, 1}, {"language", "LANGUAGE (NEXT START)", kLanguage, 4, 0, 0}, {"lower_screen", "LOWER SCREEN", kLower, 4, 0, 0}, {"screen", "SCREEN", kShape, 2, 1, 1}, {"show_fps", "SHOW FPS", kOnOff, 2, 0, 0}, {"small_map", "SMALL MAP (ONE SCREEN)", kOnOff, 2, 1, 1}, {"zl_zr", "ZL AND ZR", kTouch, 4, 2, 2}};
 static const char* kFile = "ux0:data/mm3d/settings.txt"; static volatile bool gOpen; static int gAt; static bool gChanged;
-int menuLanguage() { static const int k[4] = {0, 1, 5, 2}; return k[gItems[LANGUAGE].value]; } bool menuFps() { return gItems[FPS].value; } bool menuWide() { return gItems[SHAPE].value; } int menuLower() { return gItems[LOWER].value; } bool menuGyro() { return gItems[GYRO].value; } int menuTriggers() { return gItems[TRIGGERS].value; }
+int menuLanguage() { static const int k[4] = {0, 1, 5, 2}; return k[gItems[LANGUAGE].value]; } bool menuFps() { return gItems[FPS].value; } bool menuWide() { return gItems[SHAPE].value; } int menuLower() { return gItems[LOWER].value; } bool menuGyro() { return gItems[GYRO].value; } bool menuText() { return gItems[TEXT].value; } bool menuMap() { return gItems[MAP].value; } int menuTriggers() { return gItems[TRIGGERS].value; }
 void menuSetLower(int v) { gItems[LOWER].value = v; gChanged = true; }
 void menuSave() {
     FILE* f = fopen(kFile, "w"); if (!f) return; fprintf(f, "# Majora's Mask 3D for the Vita\nversion=1\n");

@@ -6,11 +6,11 @@ project(ctr C CXX ASM)
 include("${VITASDK}/share/vita.cmake" REQUIRED)
 set(CMAKE_CXX_STANDARD 17)
 set(F -O2 -marm -mcpu=cortex-a9 -mfpu=neon -mfloat-abi=hard -Wall -Wno-psabi -fno-strict-aliasing)
-add_executable(ctr src/kernel.cpp src/memory.cpp src/program.cpp src/services.cpp src/start.S src/pica.cpp src/render.cpp src/shader.cpp src/dsp.cpp vita/gxm.cpp vita/audio.cpp vita/menu.cpp vita/main.cpp vita/debugScreen.c)
+add_executable(ctr src/kernel.cpp src/memory.cpp src/program.cpp src/services.cpp src/start.S src/pica.cpp src/render.cpp src/shader.cpp src/hud.cpp src/text.cpp src/dsp.cpp vita/gxm.cpp vita/audio.cpp vita/menu.cpp vita/main.cpp vita/debugScreen.c)
 target_compile_options(ctr PRIVATE ${F})
 target_link_libraries(ctr -Wl,--start-group vitashark SceShaccCgExt SceShaccCg_stub_weak taihen_stub SceGxm_stub SceTouch_stub SceMotion_stub SceAudio_stub SceAppUtil_stub SceKernelModulemgr_stub -Wl,--end-group SceDisplay_stub SceCommonDialog_stub SceCtrl_stub ScePower_stub SceSysmem_stub SceKernelThreadMgr_stub SceProcessmgr_stub SceIofilemgr_stub SceLibKernel_stub m)
 set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
 vita_create_self(ctr.self ctr UNSAFE)
 vita_create_vpk(ctr.vpk MMTD00USA ctr.self VERSION 00.01 NAME "Majora's Mask 3D"
-  FILE shaders.txt shaders.txt FILE livearea/icon0.png sce_sys/icon0.png FILE livearea/bg.png sce_sys/livearea/contents/bg.png
+  FILE shaders.txt shaders.txt FILE font/font.bin font.bin FILE font/LICENSE.txt font_license.txt FILE livearea/icon0.png sce_sys/icon0.png FILE livearea/bg.png sce_sys/livearea/contents/bg.png
   FILE livearea/startup.png sce_sys/livearea/contents/startup.png FILE livearea/template.xml sce_sys/livearea/contents/template.xml)

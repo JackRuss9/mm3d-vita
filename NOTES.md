@@ -61,6 +61,23 @@ readings a second. Saves are written by another thread: only the program's threa
   and loads it again with each menu. Those with only an alpha take one byte for each point.
 - Textures live in 77 MB of video memory. Those not used lately are given up when it is 80 % full.
 
+## All on one screen (`src/hud.cpp`)
+
+The game is not changed and does not know of it. What it draws on the lower
+screen is kept until that screen is complete. All of it is rectangles whose places
+are among the vertex program's constants, so each one's place is known, and which
+ones there are tells which menu it is. While playing, the rectangles of each piece
+(hearts, items...) are drawn over the finished upper screen, with another viewport;
+the panels behind them are left out. Other menus are drawn whole and put beside
+the upper screen. The buttons that open menus touch the lower screen for the player.
+
+## The text in high definition (`src/text.cpp`)
+
+The game has its letters in one texture of 256x256, 16x18 for each. When it is
+seen, one of 1024x1024 takes its place, with the letters of a free font
+(`font/font.bin`, made by `tools/font.py`), each at the place and as wide as the
+one it stands for. Titles and buttons are pictures, and stay as they are.
+
 ## The sound (`src/dsp.cpp`, `vita/audio.cpp`)
 
 The sound chip's own program is not run. What it does for the game (24 voices,

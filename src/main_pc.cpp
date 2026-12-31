@@ -18,6 +18,7 @@ void devDrop(int) {}
 int devTarget(int, int) { static int n = 1 << 20; return n++; }
 void devCopy(int, int, float, float) {}
 void devClear(u32) {}
+void devClearDepth() {}
 int devFog(int old, const float*, int) { return old < 0 ? 0 : old; }
 static bool gTr[2]; static int gDr[2], gPresents; extern int gFrameNow;
 void devDraw(const Draw& d) { if (d.off < 0) { if (gTr[d.target]) { gPresents++; if (getenv("SEQ")) printf("seq %d present before a draw on %d, had %d %d draws%s%s\n", gFrameNow, d.target, gDr[0], gDr[1], gTr[0] ? " upper" : "", gTr[1] ? " lower" : ""); gTr[0] = gTr[1] = false; gDr[0] = gDr[1] = 0; } gDr[d.target]++; }
@@ -30,7 +31,7 @@ void keepState() {
 }
 void gpuCommand(const u32* c) {
     u32 k = c[0] & 0xFF; if (k < 8) gKinds[k]++;
-    if (getenv("SEQ")) { int k = c[0] & 0xFF; if (k == 3) printf("seq %d transfer %08x>%08x %x %x %x\n", gFrame, toPhysical((void*)(uintptr_t)c[1]), toPhysical((void*)(uintptr_t)c[2]), c[3], c[4], c[5]); else if (k == 2) printf("seq %d fill %08x\n", gFrame, toPhysical((void*)(uintptr_t)c[1])); }
+    if (getenv("SEQ")) { int k = c[0] & 0xFF; if (k == 3) printf("seq %d transfer %08x>%08x %x %x %x\n", gFrame, toPhysical((void*)(uintptr_t)c[1]), toPhysical((void*)(uintptr_t)c[2]), c[3], c[4], c[5]); else if (k == 2) printf("seq %d fill %08x %x, %08x %x (%x)\n", gFrame, toPhysical((void*)(uintptr_t)c[1]), c[2], toPhysical((void*)(uintptr_t)c[4]), c[5], c[7]); }
     if (gDump) fwrite(c, 4, 8, gDump);
     if (gDump) { u32 m[3] = {toPhysical((void*)(uintptr_t)c[1]), toPhysical((void*)(uintptr_t)c[2]), 0}; fwrite(m, 4, 3, gDump); }
     gFrameNow = gFrame; if (k == 2 || k == 3) { u32 q[8]; memcpy(q, c, 32); if (c[1]) q[1] = toPhysical((void*)(uintptr_t)c[1]); if (k == 3) q[2] = toPhysical((void*)(uintptr_t)c[2]); if (k == 2 && c[1]) rFill(q); else if (k == 3 && c[5] & 0x20) rTransfer(q); }
@@ -43,7 +44,7 @@ void gpuCommand(const u32* c) {
 static int gMonkey; extern s16 gPadX, gPadY, gPadCX; extern bool gTouch; extern u16 gTouchX, gTouchY;
 // From place to place: -g first:last of kAreas (the entrance's upper bits and how many entrances each has). Where the program keeps
 // its state is known from MM3D-PC and Project Restoration (GPL-3)
-static int gFrom = -1, gTo = -1, gEach = 420; static u8* gPlay; static int gWarpAt = 1200;
+static int gFrom = -1, gTo = -1, gEach = 420; static u8* gPlay; static int gWarpAt = getenv("WARPAT") ? atoi(getenv("WARPAT")) : 1200;
 static const u8 kAreas[][2] = {{0x6C, 11}, {0x69, 13}, {0x6A, 10}, {0x6B, 8}, {0x6D, 3}, {0x00, 3}, {0x26, 3}, {0x51, 1}, {0x2B, 1}, {0x5E, 6}, {0x12, 1}, {0x07, 4}, {0x65, 2}, {0x31, 2}, {0x14, 2}, {0x04, 1}, {0x1D, 2}, {0x36, 1}, {0x17, 5}, {0x60, 7}, {0x16, 3}, {0x2A, 15}, {0x1F, 7}, {0x67, 6}, {0x32, 12}, {0x03, 2}, {0x3F, 2}, {0x3E, 2}, {0x3D, 3}, {0x21, 1}, {0x42, 11}, {0x06, 11}, {0x54, 3}, {0x02, 1}, {0x24, 1}, {0x28, 11}, {0x4F, 3}, {0x3B, 4}, {0x61, 1}, {0x43, 5}, {0x18, 3}, {0x1C, 1}, {0x19, 2}, {0x4D, 9}, {0x57, 9}, {0x29, 1}, {0x4B, 2}, {0x5A, 3}, {0x5B, 3}, {0x68, 3}, {0x4A, 5}, {0x45, 5}, {0x2F, 4}, {0x3A, 1}, {0x58, 2}, {0x59, 4}, {0x1E, 2}, {0x41, 1}, {0x34, 14}, {0x5F, 1}, {0x2C, 1}, {0x39, 1}, {0x25, 1}, {0x35, 10}, {0x30, 9}, {0x49, 7}, {0x22, 2}, {0x47, 4}, {0x38, 7}, {0x11, 15}, {0x20, 16}, {0x46, 3}, {0x5C, 2}, {0x50, 3}, {0x40, 6}, {0x05, 2}, {0x2D, 2}, {0x10, 16}, {0x4C, 1}, {0x52, 1}, {0x48, 2}, {0x4E, 3}, {0x5D, 1}, {0x1A, 7}, {0x53, 1}, {0x55, 4}, {0x56, 2}, {0x13, 2}, {0x15, 3}, {0x33, 5}, {0x66, 1}, {0x64, 1}, {0x27, 1}, {0x3C, 1}, {0x44, 2}, {0x63, 1}, {0x01, 1}, {0x23, 10}, {0x1B, 2}, {0x62, 3}, {0x0A, 17}};
 static u8* save(u32 o) { return place(0x7751D8 + o); }
 static u8* play() { u32 c = *(u32*)place(0x72F5C0); if (c < 0x100000) return nullptr; u32 g = *(u32*)(uintptr_t)(c + 0x16C); if (g < 0x100000 || g & 3) return nullptr; u8* p = (u8*)(uintptr_t)g; return p[0x13D] == 4 ? p : nullptr; }
@@ -54,6 +55,12 @@ static void walk() {
     static const int most = getenv("DOORS") ? atoi(getenv("DOORS")) : 2; int e = kAreas[step][0] << 9 | door << 4; static int form = 0; const u8 f = getenv("FORM") ? (u8)atoi(getenv("FORM")) : (u8)(form++ % 5 ? 4 : form / 5 % 4);
     printf("STEP %d: frame %d, to %04x as %d; was in %d\n", step, gFrame, e, f, gScene); fflush(stdout); *save(0x26) = f; *(u16*)(gPlay + 0xC52E) = (u16)e; gPlay[0xC529] = 0x14; gWarpAt = gFrame + (getenv("EACH") ? atoi(getenv("EACH")) : gEach);
     if (++door >= kAreas[step][1] || door >= most) { door = 0; step++; }
+}
+static void state() { // FULL=form: as late in a game, with something on each button; TOUCH=frame:x:y:frames,...
+    static const char* full = getenv("FULL"); if (full && gFrame >= gWarpAt - 100 && play() && gFrame % 100 == 0 && gFrame < gWarpAt + 1000000) { static bool once; if (!once) { once = true;
+        for (int i = 0; i < 24; i++) place(0x775354)[i] = (u8)i, place(0x77536C)[i] = (u8)(0x32 + i); place(0x775316)[0] = 2; place(0x775317)[0] = 0x60; place(0x77531E)[0] = place(0x77531F)[0] = 1; *(u16*)place(0x775318) = 347; *(u32*)place(0x7753CC) = 0x12DB | 2 << 12; *(u32*)place(0x7753D0) = 0x00FFFFFF; memset(place(0x775390), 20, 24); memset(place(0x7753D4), 7, 10); memset(place(0x7753DE), 3, 9);
+        u8* b = place(0x77532A); for (int f = 0; f < 4; f++) { static const u8 k[5] = {0, 1, 6, 9, 2}; for (int i = 1; i < 5; i++) b[f * 5 + i] = k[i]; } } }
+    static const char* touches = getenv("TOUCH"); if (touches) for (const char* q = touches; *q;) { int f, x, y, n, z = 0; if (sscanf(q, "%d:%d:%d:%d%n", &f, &x, &y, &n, &z) != 4) break; if (gFrame >= f && gFrame < f + n) { gTouch = true; gTouchX = (u16)x; gTouchY = (u16)y; } q += z; if (*q == ',') q++; }
 }
 static void monkey() { // plays, always alike
     static u32 r = 1; if (!gMonkey || gFrame < 400) return; if (gFrame == 400) r = gMonkey;
@@ -69,7 +76,7 @@ static void shut();
 void gpuVblank() {
     shut();
     if (gLists) { printf("%4d: %u lists %u bytes %016llx read %llu\n", gFrame, gLists, gBytes, (unsigned long long)gHash, (unsigned long long)gRead); fflush(stdout); }
-    gLists = gBytes = 0; gHash = 0xcbf29ce484222325ull; gFrame++; monkey(); walk();
+    gLists = gBytes = 0; gHash = 0xcbf29ce484222325ull; gFrame++; monkey(); state(); walk();
     static int kept; if (gDump && ++kept == 2) { fclose(gDump); gDump = nullptr; kept = 0; } // (a frame is two of these)
     static const int from = getenv("FROM") ? atoi(getenv("FROM")) : 0; if (gDumpAt > 0 && gFrame >= from && gFrame % gDumpAt == 0) { { char n[32]; snprintf(n, sizeof n, "frame%d.bin", gFrame); gDump = fopen(n, "wb"); } fwrite(gLinear.at, 1, gLinear.size, gDump); fwrite(gVram.at, 1, gVram.size, gDump); fwrite(&gPica, 1, sizeof gPica, gDump); }
     if (gFrame >= gStop) {

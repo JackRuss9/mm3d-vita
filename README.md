@@ -44,7 +44,7 @@ that you dump yourself from your own cartridge.
 | Right stick | C-stick (camera) |
 | Rear touch, left and right half | ZL and ZR |
 | Front touch, on the lower screen's picture | the lower screen |
-| **SELECT + right stick** left or right | lower screen small, large or hidden |
+| **SELECT + right stick** left or right | lower screen small, large, hidden, or all on one screen |
 | Moving the console | aims in first person, as on the 3DS |
 | **D-pad right + Square** | Settings |
 
@@ -57,11 +57,29 @@ Opened with **D-pad right + Square**, and kept in `ux0:data/mm3d/settings.txt`.
 | Setting | Values | Default |
 | --- | --- | --- |
 | Gyroscope | off, on | on |
+| HD text | off, on | on |
 | Language (next start) | Auto (the console's), English, Spanish, French | Auto |
-| Lower screen | small, large, hidden | small |
+| Lower screen | small, large, hidden, all on one screen | small |
 | Screen | 5:3, 16:9 | 16:9 |
 | Show FPS | off, on | off |
+| Small map (one screen) | off, on | on |
 | ZL and ZR | off, front touch, rear touch, front and rear | rear touch |
+
+### All on one screen
+
+Hearts, magic, rupees, keys, the four items and the small map are on the main
+picture. Menus have both screens side by side, and the ocarina is over the scene.
+The front touch works on all of it. What the 3DS has only on its lower screen
+has a button while playing:
+
+| Vita | Opens |
+| --- | --- |
+| START | the items; again, the masks |
+| SELECT | the Bombers' Notebook |
+| D-pad up | the ocarina |
+| D-pad down | the map |
+| D-pad left | the gear |
+| D-pad right | looking around, or the Pictograph Box |
 
 Saved games are in `ux0:data/mm3d/saves/`.
 
@@ -70,9 +88,6 @@ Saved games are in `ux0:data/mm3d/saves/`.
 - The hint movies of the Sheikah Stone are not shown.
 - One way into the Laundry Pool, part of a character's story, ends the program in the tests on a PC.
 - There is no 3D effect or StreetPass.
-
-Planned: playing on one screen (hearts, magic, items, map and menus on the main
-picture) and sharper text.
 
 If something fails, the files that help are `mm3d_log.txt`, `mm3d_out.txt` and
 `mm3d_new_shaders.txt`, all in `ux0:data/mm3d/`.
@@ -96,6 +111,7 @@ cmake -S . -B build && make -C build     # build/ctr.vpk
 ## Credits
 
 - Nintendo and Grezzo: the game.
+- [Figtree](https://github.com/erikdkennedy/figtree) by Erik Kennedy (SIL Open Font License): the letters of the HD text.
 - [Azahar](https://github.com/azahar-emu/azahar) and Citra, and
   [3dbrew](https://www.3dbrew.org/): what is known about how the 3DS works. The
   code here was written for this project and checked against them.

@@ -29,6 +29,7 @@ void vertexKey(Recipe& q); void fragmentKey(Recipe& q); // from r and the rest
 std::string recipeLine(const Recipe& q); bool recipeRead(const char* line, Recipe& q);
 std::string recipeText(const Recipe& q);
 Recipe recipeNow(bool vertex);          // of the draw that is being made
+void recipeSet(const Recipe& v, const Recipe& f); // (one that was kept is made now)
 void renderFree(u32 age, u32 bytes);           // textures not used for so many frames, the oldest first, until so much is free
 void renderFrame();                            // a frame ends
 void renderTouched(u32 pa, u32 size);          // the program wrote there
@@ -41,4 +42,5 @@ int devFog(int old, const float* v, int n = 129);
 int devTarget(int w, int h);                   // a texture that can be drawn in (its first row is y = 1, and nothing is on its side)
 void devCopy(int from, int to, float w, float h); // a texture, or the upper screen (-1) put on its side, into this part of another
 void devClear(u32 color);                      // the next screen that is drawn begins with this (0xRRGGBBAA)
+void devClearDepth();                          // of the upper screen, between the two
 void devDraw(const Draw& d);

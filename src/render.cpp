@@ -1,5 +1,6 @@
 #include <algorithm>
 #include "render.h"
+#include "text.h"
 #include <cstring>
 #include <cmath>
 #include <cstdlib>
@@ -66,24 +67,25 @@ static int texture(u32 at, u32 w, u32 h, u32 format, u32 levels) {
     while (levels > 1 && ((w >> (levels - 1)) < 8 || (h >> (levels - 1)) < 8)) levels--;
     u32 size = 0; for (u32 l = 0; l < levels; l++) size += (w >> l) * (h >> l) * kBits[format] / 8;
     const u8* p = physical(at); if (!p || !physical(at + size - 1)) { printf("DROP tex at %x %dx%d f%d\n", at, w, h, format); return -1; }
-    u64 key = (u64)at << 32 | (u64)(w / 8) << 20 | (h / 8) << 8 | format << 4 | levels; auto it = gTextures.find(key);
+    u64 key = (u64)at << 32 | (u64)(w / 8) << 20 | (h / 8) << 8 | format << 4 | (gTextHd && format == 11) << 3 | levels; auto it = gTextures.find(key);
     if (it != gTextures.end()) {
         Texture& t = it->second; t.seen = gFrame; if (t.big) t.big->seen = gFrame; if (t.checked == gTouch || !touchedSince(at, size, t.checked)) { t.checked = gTouch; return t.id; }
         t.checked = gTouch; u64 x = hash(p, size, 1); if (x == t.hash) return t.id; t.hash = x;
     } else { Texture t = {at, size, w, h, format, levels, -1, hash(p, size, 1), gFrame, gTouch, nullptr, 0, 0}; it = gTextures.emplace(key, t).first; }
     Texture& t = it->second; const bool big = w * h >= 65536; u64 bk = 0;
     if (big) {
-        u32 k[5] = {w, h, format, levels, 0}; bk = hash(k, sizeof k, t.hash); bool often = t.big && t.changed && gFrame - t.changed < 120; t.changed = gFrame;
+        u32 k[5] = {w, h, format, levels, gTextHd && format == 11}; bk = hash(k, sizeof k, t.hash); bool often = t.big && t.changed && gFrame - t.changed < 120; t.changed = gFrame;
         if (t.big) { if (!--t.big->refs && often) gBig.erase(t.bigKey); else t.id = -1; t.big = nullptr; } // (one that changes all the time keeps its place)
         auto b = gBig.find(bk); if (b != gBig.end()) { if (t.id >= 0) devDrop(t.id); t.big = &b->second; t.bigKey = bk; t.big->refs++; t.big->seen = gFrame; return t.id = t.big->id; }
     }
-    if (format == 8 || format == 11) t.id = devAlpha(t.id, w, h, levels, p, format == 11);
+    bool hd = false; if (gTextHd) if (const u8* q = textAtlas(p, w, h, format)) { t.id = devAlpha(t.id, w * 4, h * 4, 1, q, false); hd = true; }
+    if (hd) ; else if (format == 8 || format == 11) t.id = devAlpha(t.id, w, h, levels, p, format == 11);
     else {
         static std::vector<u32> px[8]; const u32* q[8];
         for (u32 l = 0; l < levels; l++) { px[l].resize((w >> l) * (h >> l)); decodeTexture(p, format, w >> l, h >> l, px[l].data()); p += (w >> l) * (h >> l) * kBits[format] / 8; q[l] = px[l].data(); }
         t.id = devTexture(t.id, w, h, levels, q);
     }
-    if (big) { u32 bytes = 0; for (u32 l = 0; l < levels; l++) bytes += (w >> l) * (h >> l) * (format == 8 || format == 11 ? 1 : 4); t.big = &(gBig[bk] = {t.id, gFrame, 1, bytes}); t.bigKey = bk; }
+    if (big) { u32 bytes = hd ? w * h * 15 : 0; for (u32 l = 0; l < levels; l++) bytes += (w >> l) * (h >> l) * (format == 8 || format == 11 ? 1 : 4); t.big = &(gBig[bk] = {t.id, gFrame, 1, bytes}); t.bigKey = bk; }
     return t.id;
 }
 void renderFree(u32 age, u32 bytes) {
@@ -105,6 +107,7 @@ static const u16 kVs[] = {0x2B0, 0x2B1, 0x2B2, 0x2B3, 0x2B4, 0x2BA, 0x2BB, 0x2BC
 static const u16 kFs[] = {0xC0, 0xC1, 0xC2, 0xC4, 0xC8, 0xC9, 0xCA, 0xCC, 0xD0, 0xD1, 0xD2, 0xD4, 0xD8, 0xD9, 0xDA, 0xDC, 0xF0, 0xF1, 0xF2, 0xF4, 0xF8, 0xF9, 0xFA, 0xFC, 0xE0, 0x104, LIGHT};
 static Recipe gVertex = {true}, gFragment = {false}; static const PicaShader* gVertexCode = &gPica.vs;
 Recipe recipeNow(bool v) { Recipe q = v ? gVertex : gFragment; if (v) q.code = gVertexCode; return q; }
+void recipeSet(const Recipe& v, const Recipe& f) { gVertex = v; gFragment = f; gVertexCode = v.code; gVertex.code = nullptr; }
 struct Known { PicaShader s; u32 words, swizzles, id; }; static std::vector<Known*> gKnown;
 void renderProgram(const u8* d, u32 size) {
     if (size < 64 || memcmp(d, "DVLB", 4)) return; u32 n; memcpy(&n, d + 4, 4); u32 v[6], at = 8 + 4 * n; if (at + 40 > size || memcmp(d + at, "DVLP", 4)) return; memcpy(v, d + at + 8, 16);
@@ -233,7 +236,7 @@ void rDraw(bool indexed) {
     for (u16 i : kFs) if (i != LIGHT) gFragment.r[i] = r[i]; gFragment.flags = (d.sampler[0].texture >= 0) | (d.sampler[1].texture >= 0) << 1 | (d.sampler[2].texture >= 0) << 2 | (r[0x80] & 0x2000) | (d.fogTexture >= 0) << 3 | constant; fragmentKey(gFragment); d.fsKey = gFragment.key;
     devDraw(d);
 }
-void rFill(const u32* q) { if (!gMain) gMain = q[1] >> 24 == 0x1F ? q[1] - 0x7000000 : q[1]; if (q[1] == gMain || q[1] == gMain + 0x7000000) devClear(q[2]); }
+void rFill(const u32* q) { if (!q[1]) { if (q[4] && (q[5] & 0xFFFFFF) == 0xFFFFFF) devClearDepth(); return; } if (!gMain) gMain = q[1] >> 24 == 0x1F ? q[1] - 0x7000000 : q[1]; if (q[1] == gMain || q[1] == gMain + 0x7000000) devClear(q[2]); }
 void rTransfer(const u32* q) { // (addresses are physical) 3: the size of what comes, 4: before it is made smaller, 5: bit 5 in tiles as they are, 24 and 25 half as wide, half as high
     if (!(q[5] & 0x20)) return; u32 from = q[1], to = q[2], w = q[4] & 0xFFFF, h = q[4] >> 16, k = q[5] >> 24 & 3; if (k) w /= 2; if (k == 2) h /= 2;
     if (q[5] >> 8 & 0x77) { static bool said; if (!said) printf("a copy in another format: %x\n", q[5]); said = true; }

@@ -5,7 +5,10 @@
 #include <GL/gl.h>
 #include <GL/glext.h>
 #include "../src/render.h"
+#include <cmath>
 #include "replay.h"
+#include "../src/hud.h"
+#include "../src/text.h"
 #include <unordered_map>
 static const int W[2] = {960, 640}, Hh[2] = {544, 480}; static GLuint gFbo[2], gColor[2];
 static const char* kHead = "#version 330\n#define float2 vec2\n#define float3 vec3\n#define float4 vec4\n#define low float\n#define low3 vec3\n#define low4 vec4\n#define FULL3(x) vec3(x)\n#define TEXTURE(s, c) texture(s, c)\n#define SAMPLER(i, n) uniform sampler2D n;\n#define UNIFORM_ARRAY(n, k) uniform vec4 n[k];\n#define UNIFORM4(n) uniform vec4 n;\n";
@@ -18,6 +21,7 @@ int devAlpha(int old, int w, int h, int levels, const u8* p, bool four) { std::v
 void devDrop(int t) { GLuint x = t; glDeleteTextures(1, &x); }
 int devFog(int old, const float* v, int n) { GLuint t = old; if (old < 0) glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, n, 1, 0, GL_RED, GL_FLOAT, v); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); return t; }
 static bool gClear; static float gClearTo[4]; void devClear(u32 c) { gClear = true; for (int i = 0; i < 4; i++) gClearTo[i] = (c >> (24 - 8 * i) & 255) / 255.f; }
+void devClearDepth() { glBindFramebuffer(GL_FRAMEBUFFER, gFbo[0]); glDepthMask(1); glClear(GL_DEPTH_BUFFER_BIT); }
 struct OffT { GLuint fbo; int w, h; }; static std::unordered_map<int, OffT> gOffs;
 int devTarget(int w, int h) { GLuint t, f; glGenTextures(1, &t); glBindTexture(GL_TEXTURE_2D, t); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0); glGenFramebuffers(1, &f); glBindFramebuffer(GL_FRAMEBUFFER, f); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0); gOffs[t] = {f, w, h}; return t; }
 void devCopy(int from, int to, float w, float h) {
@@ -25,7 +29,17 @@ void devCopy(int from, int to, float w, float h) {
     OffT& o = gOffs[to]; glBindFramebuffer(GL_FRAMEBUFFER, o.fbo); glViewport(0, 0, o.w, o.h); glUseProgram(p); glUniform4f(glGetUniformLocation(p, "k"), w, h, from < 0, 0); glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, from < 0 ? gColor[0] : from); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glDisable(GL_DEPTH_TEST); glDisable(GL_BLEND); glDisable(GL_CULL_FACE); glColorMask(1, 1, 1, 1); glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
+static void quads(const Draw& d) {
+    static int nd; nd++; if (d.attributes != 1 || d.stream[0].stride != 16) { printf("draw %d t%d other n%d\n", nd, d.target, d.count); return; }
+    const u8* s = d.stream[0].at; GLint W, H; glBindTexture(GL_TEXTURE_2D, d.sampler[0].texture); glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &W); glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &H);
+    printf("draw %d t%d tex %d %dx%d n%d:\n", nd, d.target, d.sampler[0].texture, W, H, d.count);
+    for (u32 i = 0; i < d.count; i += 6) { u32 k = d.indices ? (d.wide ? ((const u16*)d.indices)[i] : ((const u8*)d.indices)[i]) : i; const float* v = (const float*)(s + k * 16); int b = 10 + (int)v[0]; const float* q = d.c[b]; const float *x = d.c[b+1], *y = d.c[b+2]; int col = abs((int)q[3]), tx = (int)q[2]; const float *u = d.c[tx], *w = d.c[tx+1], *c = d.c[col];
+        printf("   base %d flags %g %g | x %.1f+%.1f (%g) y %.1f+%.1f (%g) | u %.1f+%.1f v %.1f+%.1f | col %.2f %.2f %.2f %.2f\n", b, q[0], q[1], x[0], x[3], x[2], y[0], y[2], y[3], u[1] * W, u[3] * W, w[1] * H, w[2] * H, c[3], c[2], c[1], c[0]); }
+}
 void devDraw(const Draw& d) {
+    if (hudTake(d)) return;
+    if (getenv("QUADS") && d.off < 0) quads(d);
+    if (getenv("LIGHTS") && d.lights) { printf("lights %d of n%d:", d.lights, d.count); for (int i = 0; i < 1 + 3 * d.lights; i++) printf(" (%.2f %.2f %.2f %.2f)", d.light[i][0], d.light[i][1], d.light[i][2], d.light[i][3]); printf(" raw"); for (int i : {0x1C0, 0x1C2, 0x1C3, 0x1C4, 0x1D1, 0x1D9, 0x140, 0x141, 0x142, 0x143, 0x144, 0x145, 0x146, 0x149}) printf(" %x", gPica.r[i]); printf("\n"); }
     if (getenv("LIST")) { printf("D%d n%d prim%d tex %d %d %d blend %d %08x z%d w%d mask%x cull%d view %.3f %.3f %.3f %.3f fs %016llx tev0 %.2f %.2f %.2f %.2f | %.2f %.2f %.2f %.2f a %.2f", d.target, d.count, d.prim, d.sampler[0].texture, d.sampler[1].texture, d.sampler[2].texture, d.blend, d.blendFunc, d.depthTest, d.depthWrite, d.colorMask, d.cull, d.view[0], d.view[1], d.view[2], d.view[3], (unsigned long long)d.fsKey, d.tev[0][0], d.tev[0][1], d.tev[0][2], d.tev[0][3], d.tev[1][0], d.tev[1][1], d.tev[1][2], d.tev[1][3], d.alphaRef);
         const Attribute& a = d.attribute[0]; const u8* q = d.stream[a.stream].at + a.offset; for (int i = 0; i < 4 && i < d.count; i++, q += d.stream[a.stream].stride) { u32 k = d.indices ? (d.wide ? ((const u16*)d.indices)[i] : ((const u8*)d.indices)[i]) : i; const u8* z = d.stream[a.stream].at + a.offset + k * d.stream[a.stream].stride; if (a.type == 3) printf(" (%.1f %.1f)", ((const float*)z)[0], ((const float*)z)[1]); else if (a.type == 2) printf(" (%d %d)", ((const s16*)z)[0], ((const s16*)z)[1]); } if (d.count == (getenv("N") ? atoi(getenv("N")) : 48)) { printf("\nCURSOR attributes %d:", d.attributes); for (int i = 0; i < d.attributes; i++) { const Attribute& a = d.attribute[i]; printf("\n  type %d count %d reg %d stride %d:", a.type, a.count, a.reg, d.stream[a.stream].stride); for (int v = 0; v < 4; v++) { const u8* z = d.stream[a.stream].at + a.offset + v * d.stream[a.stream].stride; printf(" ("); for (int k = 0; k < a.count; k++) printf("%g ", a.type == 3 ? ((const float*)z)[k] : a.type == 2 ? ((const s16*)z)[k] : a.type == 1 ? z[k] : ((const signed char*)z)[k]); printf(")"); } }
             printf("\n vsrecipe %s\n fsrecipe %s\n", recipeLine(recipeNow(true)).c_str(), recipeLine(recipeNow(false)).c_str()); for (int i = 0; i < 96; i++) if (d.c[i][0] || d.c[i][1] || d.c[i][2] || d.c[i][3]) printf(" c%d(%g %g %g %g)", i, d.c[i][0], d.c[i][1], d.c[i][2], d.c[i][3]);
@@ -40,7 +54,7 @@ void devDraw(const Draw& d) {
         for (int k = 0; k < 2; k++) { snprintf(b, sizeof b, "/tmp/cg/%016llx.%s", (unsigned long long)(k ? d.fsKey : d.vsKey), k ? "frag" : "vert"); FILE* f = fopen(b, "w"); std::string t = kHead + (k ? recipeText(recipeNow(false)) : s); fwrite(t.data(), 1, t.size(), f); fclose(f); }
     }
     glUseProgram(p); int w = W[d.target], h = Hh[d.target]; if (d.off < 0) { glBindFramebuffer(GL_FRAMEBUFFER, gFbo[d.target]); if (gClear) { gClear = false; glColorMask(1, 1, 1, 1); glDepthMask(1); glClearColor(gClearTo[0], gClearTo[1], gClearTo[2], gClearTo[3]); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); } } else { glBindFramebuffer(GL_FRAMEBUFFER, gOffs[d.off].fbo); w = gOffs[d.off].w; h = gOffs[d.off].h; }
-    glViewport((int)((1 - d.view[1] - d.view[3]) * w), (int)(d.view[0] * h), (int)(d.view[3] * w + .5f), (int)(d.view[2] * h + .5f)); if (d.off >= 0) glViewport((int)(d.view[0] * w), (int)((1 - d.view[1] - d.view[3]) * h), (int)(d.view[2] * w + .5f), (int)(d.view[3] * h + .5f));
+    glViewport((int)floorf((1 - d.view[1] - d.view[3]) * w), (int)floorf(d.view[0] * h), (int)(d.view[3] * w + .5f), (int)(d.view[2] * h + .5f)); if (d.off >= 0) glViewport((int)(d.view[0] * w), (int)((1 - d.view[1] - d.view[3]) * h), (int)(d.view[2] * w + .5f), (int)(d.view[3] * h + .5f));
     auto U = [&](const char* n) { return glGetUniformLocation(p, n); };
     glUniform4fv(U("c"), 96, d.c[0]); glUniform4fv(U("f"), 12, d.fixed[0]); glUniform4f(U("depth"), d.depth[0], d.depth[1], d.off >= 0 ? -1 : 0, d.off >= 0); glUniform4fv(U("tev"), d.lights ? 20 : 8, d.tev[0]); if (d.lights) glUniform4fv(U("light"), 1 + 3 * d.lights, d.light[0]); if (d.reaches) glUniform4fv(U("reach"), 16, d.reach[0]); if (d.edgeTexture >= 0) { glActiveTexture(GL_TEXTURE6); glBindTexture(GL_TEXTURE_2D, d.edgeTexture); glUniform1i(U("edges"), 6); glActiveTexture(GL_TEXTURE0); } if (d.rimTexture >= 0) { glActiveTexture(GL_TEXTURE5); glBindTexture(GL_TEXTURE_2D, d.rimTexture); glUniform1i(U("rims"), 5); glActiveTexture(GL_TEXTURE0); } if (d.lightTexture >= 0) { glActiveTexture(GL_TEXTURE4); glBindTexture(GL_TEXTURE_2D, d.lightTexture); glUniform1i(U("shines"), 4); glActiveTexture(GL_TEXTURE0); } glUniform4f(U("alpha"), d.alphaRef, d.alphaOut, 0, 0);
     static GLuint vb, ib; if (!vb) { glGenBuffers(1, &vb); glGenBuffers(1, &ib); GLuint va; glGenVertexArrays(1, &va); glBindVertexArray(va); }
@@ -61,16 +75,21 @@ void devDraw(const Draw& d) {
     static const GLenum M[3] = {GL_TRIANGLES, GL_TRIANGLE_STRIP, GL_TRIANGLE_FAN};
     if (d.indices) { glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ib); glBufferData(GL_ELEMENT_ARRAY_BUFFER, d.count * (d.wide ? 2 : 1), d.indices, GL_STREAM_DRAW); glDrawElements(M[d.prim], d.count, d.wide ? GL_UNSIGNED_SHORT : GL_UNSIGNED_BYTE, 0); } else glDrawArrays(M[d.prim], 0, d.count);
 }
+void rScreenDone(int t) { if (t) hudLower(); else hudUpper(); }
 int main(int n, char** v) {
     EGLDisplay y = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0); eglInitialize(y, 0, 0); eglBindAPI(EGL_OPENGL_API);
     const int ca[] = {EGL_SURFACE_TYPE, EGL_PBUFFER_BIT, EGL_RENDERABLE_TYPE, EGL_OPENGL_BIT, EGL_NONE}, xa[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_CONTEXT_MINOR_VERSION, 3, EGL_NONE}; EGLConfig cf; int nc = 0; eglChooseConfig(y, ca, &cf, 1, &nc);
     EGLContext c = eglCreateContext(y, nc ? cf : EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, xa); if (!c || !eglMakeCurrent(y, EGL_NO_SURFACE, EGL_NO_SURFACE, c)) return puts("no GL"), 1;
     for (int i = 0; i < 2; i++) { GLuint z; glGenFramebuffers(1, gFbo + i); glGenTextures(1, gColor + i); glGenRenderbuffers(1, &z); glBindFramebuffer(GL_FRAMEBUFFER, gFbo[i]); glBindTexture(GL_TEXTURE_2D, gColor[i]); glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, W[i], Hh[i], 0, GL_RGBA, GL_UNSIGNED_BYTE, 0); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR); glBindRenderbuffer(GL_RENDERBUFFER, z); glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, W[i], Hh[i]); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gColor[i], 0); glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, z); }
+    gHudOn = getenv("ONE") != nullptr; if (getenv("HD")) { gTextHd = textLoad("/home/claude/mm3d/port/font/font.bin"); printf("hd %d\n", gTextHd); } if (FILE* l = popen("ls ../shb/*.shbin shb/*.shbin 2>/dev/null", "r")) { char b[256]; while (fgets(b, sizeof b, l)) { b[strcspn(b, "\n")] = 0; if (FILE* f = fopen(b, "rb")) { static u8 q[65536]; size_t z = fread(q, 1, sizeof q, f); renderProgram(q, (u32)z); fclose(f); } } pclose(l); } // (the program's vertex programs)
     for (int k = 1; k < n; k++) {
         for (int i = 0; i < 2; i++) { glBindFramebuffer(GL_FRAMEBUFFER, gFbo[i]); glColorMask(1, 1, 1, 1); glDepthMask(1); glClearColor(0, 0, 0, 1); glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT); }
         renderTouched(0, ~0u); if (!replay(v[k])) { printf("%s?\n", v[k]); continue; } renderFrame(); printf("vertices %zu KB\n", gBytesV >> 10); gBytesV = 0; GLenum e = glGetError(); if (e) printf("GL %x\n", e);
         std::string o = std::string(v[k]) + ".ppm"; FILE* f = fopen(o.c_str(), "wb"); fprintf(f, "P6 1600 544 255\n"); static u8 a[960 * 544 * 4], b[640 * 480 * 4]; glPixelStorei(GL_PACK_ALIGNMENT, 1);
         glBindFramebuffer(GL_FRAMEBUFFER, gFbo[0]); glReadPixels(0, 0, 960, 544, GL_RGBA, GL_UNSIGNED_BYTE, a); glBindFramebuffer(GL_FRAMEBUFFER, gFbo[1]); glReadPixels(0, 0, 640, 480, GL_RGBA, GL_UNSIGNED_BYTE, b);
+        if (gHudOn) { static u8 z[960 * 544 * 3]; memset(z, 0, sizeof z); HudPart p[4]; int m = hudParts(p); for (int i = 0; i < m; i++) { const int w = p[i].screen ? 640 : 960, h = p[i].screen ? 480 : 544; const u8* s = p[i].screen ? b : a;
+            for (int y = (int)p[i].to[1]; y < p[i].to[1] + p[i].to[3] && y < 544; y++) for (int x = (int)p[i].to[0]; x < p[i].to[0] + p[i].to[2] && x < 960; x++) { float u = (p[i].from[0] + (x - p[i].to[0]) / p[i].to[2] * p[i].from[2]) * w - .5f, v = (p[i].from[1] + (y - p[i].to[1]) / p[i].to[3] * p[i].from[3]) * h - .5f; if (u < 0) u = 0; if (v < 0) v = 0; int U = (int)u, V = (int)v; if (U > w - 2) U = w - 2; if (V > h - 2) V = h - 2; u -= U; v -= V; auto q = [&](int X, int Y, int c) { return (float)s[((h - 1 - Y) * w + X) * 4 + c]; }; for (int c = 0; c < 3; c++) z[(y * 960 + x) * 3 + c] = (u8)((q(U, V, c) * (1 - u) + q(U + 1, V, c) * u) * (1 - v) + (q(U, V + 1, c) * (1 - u) + q(U + 1, V + 1, c) * u) * v); } }
+            std::string o1 = std::string(v[k]) + ".one.ppm"; FILE* f1 = fopen(o1.c_str(), "wb"); fprintf(f1, "P6 960 544 255\n"); fwrite(z, 1, sizeof z, f1); fclose(f1); printf("state %d\n", hudState()); }
         for (int y = 0; y < 544; y++) for (int x = 0; x < 1600; x++) { static const u8 z[4] = {}; const u8* q = x < 960 ? a + ((543 - y) * 960 + x) * 4 : y < 480 ? b + ((479 - y) * 640 + x - 960) * 4 : z; fwrite(q, 1, 3, f); } fclose(f);
     }
 }

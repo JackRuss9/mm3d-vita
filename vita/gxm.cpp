@@ -1,5 +1,7 @@
 // The renderer's draws on the Vita's GPU.
 #include "../src/render.h"
+#include "../src/hud.h"
+#include "../src/text.h"
 #include "vita.h"
 #include <psp2/gxm.h>
 #include <psp2/display.h>
@@ -40,7 +42,7 @@ static void* ring(u32 n, u32 align = 16) { gRingAt = (gRingAt + align - 1) & ~(a
 
 static void black(u32* p, int x, int y, int w, int h) { if (w > 0) for (int j = y; j < y + h; j++) memset(p + j * 960 + x, 0, w * 4); }
 static void showCallback(const void* d) {
-    u32* px = (u32*)*(void* const*)d; if (menuLower() == 1) black(px, 725, 141, 235, 403); else if (!menuWide()) { black(px, 0, 0, 27, 544); black(px, 933, 0, 27, menuLower() == 0 ? 352 : 544); } // (what the two screens leave)
+    u32* px = (u32*)*(void* const*)d; if (menuLower() == 3) ; else if (menuLower() == 1) black(px, 725, 141, 235, 403); else if (!menuWide()) { black(px, 0, 0, 27, 544); black(px, 933, 0, 27, menuLower() == 0 ? 352 : 544); } // (what the two screens leave)
     menuDraw(*(void* const*)d);
     SceDisplayFrameBuf f; memset(&f, 0, sizeof f); f.size = sizeof f; f.base = *(void* const*)d; f.pitch = 960; f.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8; f.width = 960; f.height = 544;
     sceDisplaySetFrameBuf(&f, SCE_DISPLAY_SETBUF_NEXTFRAME); sceDisplayWaitSetFrameBuf();
@@ -96,7 +98,7 @@ static Program program(bool vertex, const std::string& body, const Recipe* later
     for (int i = 0; i < 5; i++) if (names[vertex][i]) r.u[i] = sceGxmProgramFindParameterByName(p, names[vertex][i]);
     return r;
 }
-static u32* gClearData; static SceGxmTexture gClearTex; static SceGxmVertexProgram *gShowV, *gClearV; static SceGxmFragmentProgram *gShowF, *gCopyF; static const SceGxmProgramParameter* gShowU;
+static u32* gClearData; static SceGxmTexture gClearTex, gBlackTex; void devClearDepth() {} /* (a screen's depth is new in each picture) */ static SceGxmVertexProgram *gShowV, *gClearV; static SceGxmFragmentProgram *gShowF, *gCopyF; static const SceGxmProgramParameter* gShowU;
 
 void gpuInit() {
     SceGxmInitializeParams i; memset(&i, 0, sizeof i); i.displayQueueMaxPendingCount = 2; i.displayQueueCallback = showCallback; i.displayQueueCallbackDataSize = sizeof(void*); i.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE; CHECK(sceGxmInitialize(&i));
@@ -130,7 +132,7 @@ void gpuInit() {
     CHECK(sceGxmShaderPatcherCreateVertexProgram(gPatcher, v.id, &a, 1, &st, 1, &gShowV)); CHECK(sceGxmShaderPatcherCreateFragmentProgram(gPatcher, f.id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE, nullptr, v.p, &gShowF));
     Program cp = program(false, "uniform sampler2D tex0 : TEXUNIT0;\nfloat4 main(float2 tc : TEXCOORD0) : COLOR0 { return tex2D(tex0, tc); }\n"), k = program(true, "void main(float4 at, out float4 O_POS : POSITION, out float2 tc : TEXCOORD0) { O_POS = float4(at.xy, 1.0, 1.0); tc = at.zw; }\n"); if (cp.bad || k.bad) hostStop();
     a.regIndex = sceGxmProgramParameterGetResourceIndex(sceGxmProgramFindParameterByName(k.p, "at")); CHECK(sceGxmShaderPatcherCreateVertexProgram(gPatcher, k.id, &a, 1, &st, 1, &gClearV)); CHECK(sceGxmShaderPatcherCreateFragmentProgram(gPatcher, cp.id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, SCE_GXM_MULTISAMPLE_NONE, nullptr, v.p, &gCopyF));
-    { u32* w = gClearData = (u32*)block("clear", CDRAM, 4096); for (int i = 0; i < 64; i++) w[i] = 0; CHECK(sceGxmTextureInitLinear(&gClearTex, w, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 8, 8, 0)); }
+    { u32* w = gClearData = (u32*)block("clear", CDRAM, 4096); for (int i = 0; i < 64; i++) w[i] = 0; CHECK(sceGxmTextureInitLinear(&gClearTex, w, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 8, 8, 0)); memset(w + 512, 0, 256); CHECK(sceGxmTextureInitLinear(&gBlackTex, w + 512, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 8, 8, 0)); }
 }
 static void endScene(u32 note) { if (gScene < 0) return; SceGxmNotification n = {(unsigned int*)gNotes + gSlot, note}; sceGxmEndScene(gCtx, nullptr, note ? &n : nullptr); gScene = -1; }
 static void quad(float x0, float y0, float x1, float y1, float u0, float v0, float u1, float v1, bool side = false) { // y0 is the upper edge; side: u goes down and v goes to the right
@@ -237,6 +239,7 @@ static u64 mix(u64 h, u32 v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull; return h ^ h
 void devDraw(const Draw& d) {
     if (d.off < 0 && gTransferred[d.target]) gpuPresent(); // (the next frame begins)
     if (d.off < 0 && d.target == 1 && menuLower() == 2) { gClear = false; return; } // nobody sees it
+    if (hudTake(d)) return;
     static std::unordered_map<u64, Program> gV, gF; static std::unordered_map<u64, SceGxmVertexProgram*> gVp; static std::unordered_map<u64, SceGxmFragmentProgram*> gFp;
     static bool prepared; if (!prepared) { prepared = true; prepare(); } // (the program's own vertex program is there by now)
     auto v = gV.find(d.vsKey); if (v == gV.end()) { meet(true); const Recipe q = recipeNow(true); v = gV.emplace(d.vsKey, program(true, textFor(q), &q)).first; }
@@ -301,7 +304,7 @@ void devDraw(const Draw& d) {
 // ---- the picture
 // (menuLower: 0 the lower screen in a corner, 1 large, 2 hidden)
 void lowerScreen(float* r) { int v = menuLower(); if (v == 0) { r[0] = 960 - 256; r[1] = 544 - 192; r[2] = 256; r[3] = 192; } else if (v == 1) { r[0] = 0; r[1] = 0; r[2] = 725; r[3] = 544; } else r[0] = r[1] = r[2] = r[3] = 0; }
-static int gLone; void gpuTransferred(int t) { gTransferred[t] = true; gLone = 0; }
+static int gLone; void gpuTransferred(int t) { if (t) hudLower(); else hudUpper(); gTransferred[t] = true; gLone = 0; }
 void gpuRefresh() { // (the lower screen is drawn first: with it alone the picture is half made, unless nothing more comes)
     if (gTransferred[0] || (gTransferred[1] && ++gLone > 6)) gpuPresent();
 }
@@ -312,6 +315,8 @@ void gpuPresent(bool dialog) { // (dialog: the last picture again, with the syst
     float r[4]; lowerScreen(r); struct { int t; float x, y, w, h; } q[2]; int n = 0;
     float side = menuWide() ? 0 : 26.5f; if (menuLower() == 1) { q[n++] = {1, r[0], r[1], r[2], r[3]}; q[n++] = {0, 725, 0, 235, 141}; } else { q[n++] = {0, side, 0, 960 - 2 * side, 544}; if (r[2] > 0) q[n++] = {1, r[0], r[1], r[2], r[3]}; }
     sceGxmSetViewport(gCtx, 480, 480, 272, -272, 0.5f, 0.5f); sceGxmSetCullMode(gCtx, SCE_GXM_CULL_NONE); sceGxmSetFrontDepthFunc(gCtx, SCE_GXM_DEPTH_FUNC_ALWAYS); sceGxmSetFrontDepthWriteEnable(gCtx, SCE_GXM_DEPTH_WRITE_DISABLED); sceGxmSetVertexProgram(gCtx, gShowV); sceGxmSetFragmentProgram(gCtx, gShowF);
+    if (gHudOn) { sceGxmSetFragmentTexture(gCtx, 0, &gBlackTex); quad(-1, 1, 1, -1, 0, 0, 1, 1); HudPart k[4]; const int m = hudParts(k); n = 0;
+        for (int i = 0; i < m; i++) { const float *f = k[i].from, *t = k[i].to; const bool all = t[2] == 960 && t[3] == 544; sceGxmSetFragmentTexture(gCtx, 0, &gT[k[i].screen].tex); quad((all ? side : t[0]) / 480 - 1, 1 - t[1] / 272, (all ? 960 - side : t[0] + t[2]) / 480 - 1, 1 - (t[1] + t[3]) / 272, f[0], f[1], f[0] + f[2], f[1] + f[3]); } }
     for (int i = 0; i < n; i++) {
         float x0 = q[i].x / 480 - 1, x1 = (q[i].x + q[i].w) / 480 - 1, y0 = 1 - q[i].y / 272, y1 = 1 - (q[i].y + q[i].h) / 272; float* p = (float*)ring(64); u16* k = (u16*)ring(8); if (!p || !k) break;
         const float o[16] = {x0, y0, 0, 0, x1, y0, 1, 0, x0, y1, 0, 1, x1, y1, 1, 1}; memcpy(p, o, 64); const u16 z[4] = {0, 1, 2, 3}; memcpy(k, z, 8);
@@ -321,7 +326,7 @@ void gpuPresent(bool dialog) { // (dialog: the last picture again, with the syst
     if (dialog) { SceCommonDialogUpdateParam u; memset(&u, 0, sizeof u); u.renderTarget.colorSurfaceData = gShow[gBack].data; u.renderTarget.surfaceType = SCE_GXM_COLOR_SURFACE_LINEAR; u.renderTarget.colorFormat = SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR; u.renderTarget.width = 960; u.renderTarget.height = 544; u.renderTarget.strideInPixels = 960; u.displaySyncObject = gShow[gBack].sync; sceCommonDialogUpdate(&u); }
     sceGxmPadHeartbeat(&gShow[gBack].color, gShow[gBack].sync);
     void* a = gShow[gBack].data; sceGxmDisplayQueueAddEntry(gShow[gFront].sync, gShow[gBack].sync, &a); gFront = gBack; gBack = (gBack + 1) % 3;
-    renderFrame(); if (gTexBytes > gArenaSize / 100 * 80) renderFree(150, gTexBytes - gArenaSize / 100 * 65); gFrameNo++; gSlot = (gSlot + 1) % 3; gRingAt = 0; // the next part of the vertices' memory: when the GPU is through with it
+    gHudOn = menuLower() == 3; gHudMap = menuMap(); gTextHd = menuText(); renderFrame(); if (gTexBytes > gArenaSize / 100 * 80) renderFree(150, gTexBytes - gArenaSize / 100 * 65); gFrameNo++; gSlot = (gSlot + 1) % 3; gRingAt = 0; // the next part of the vertices' memory: when the GPU is through with it
     while (gSlotFrame[gSlot] && (s32)(gNotes[gSlot] - gSlotFrame[gSlot]) < 0) { SceGxmNotification w = {(unsigned int*)gNotes + gSlot, gSlotFrame[gSlot]}; if (sceGxmNotificationWait(&w) < 0) break; }
     size_t k = 0; for (auto& g : gGone) if (g.frame + 3 < gFrameNo) sceClibMspaceFree(gArena, g.p); else gGone[k++] = g; gGone.resize(k);
     gGpu.frames++; gGpu.waitUs += (u32)(sceKernelGetProcessTimeWide() - t0);

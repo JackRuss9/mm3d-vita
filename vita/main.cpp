@@ -19,6 +19,8 @@
 #include "vita.h"
 #include "../src/pica.h"
 #include "../src/render.h"
+#include "../src/hud.h"
+#include "../src/text.h"
 #include <psp2/touch.h>
 #include <psp2/ime_dialog.h>
 #include <psp2/common_dialog.h>
@@ -74,13 +76,19 @@ void hostInput() {
     u32 p = 0; for (auto& x : k) if (c.buttons & x.v) p |= x.p; gPad = p;
     auto stick = [](int v) { v -= 128; if (v > -24 && v < 24) return 0; v = (v > 0 ? v - 24 : v + 24) * 156 / 100; return v > 156 ? 156 : v < -156 ? -156 : v; }; gPadX = (s16)stick(c.lx); gPadY = (s16)-stick(c.ly);
     // the second stick is the New 3DS's; with SELECT it changes the lower screen
-    static int was; int side = !(c.buttons & SCE_CTRL_SELECT) ? 0 : c.rx > 220 ? 1 : c.rx < 36 ? -1 : 0; if (side && !was) menuSetLower((menuLower() + 3 + side) % 3); was = side; if (side) gPad &= ~4;
+    static int was; int side = !(c.buttons & SCE_CTRL_SELECT) ? 0 : c.rx > 220 ? 1 : c.rx < 36 ? -1 : 0; if (side && !was) menuSetLower((menuLower() + 4 + side) % 4); was = side; if (side) gPad &= ~4;
     if (c.buttons & SCE_CTRL_SELECT) gPadCX = gPadCY = 0; else { gPadCX = (s16)stick(c.rx); gPadCY = (s16)-stick(c.ry); }
-    SceTouchData t; float r[4]; lowerScreen(r); gTouch = false; const int m = menuTriggers(); static int said;
+    SceTouchData t; float r[4]; lowerScreen(r); gTouch = false; const bool one = menuLower() == 3; const int m = menuTriggers(); static int said;
     for (int back = 0; back < 2; back++) if (sceTouchPeek(back ? SCE_TOUCH_PORT_BACK : SCE_TOUCH_PORT_FRONT, &t, 1) >= 0) for (u32 i = 0; i < t.reportNum; i++) {
-        if (!back && r[2] > 0) { float x = (t.report[i].x / 2.f - r[0]) / r[2], y = (t.report[i].y / 2.f - r[1]) / r[3]; if (x >= 0 && x < 1 && y >= 0 && y < 1) { gTouch = true; gTouchX = (u16)(x * 320); gTouchY = (u16)(y * 240); continue; } }
+        if (!back && one) { if (hudTouch(t.report[i].x / 2.f, t.report[i].y / 2.f, &gTouchX, &gTouchY)) { gTouch = true; continue; } }
+        else if (!back && r[2] > 0) { float x = (t.report[i].x / 2.f - r[0]) / r[2], y = (t.report[i].y / 2.f - r[1]) / r[3]; if (x >= 0 && x < 1 && y >= 0 && y < 1) { gTouch = true; gTouchX = (u16)(x * 320); gTouchY = (u16)(y * 240); continue; } }
         if (!(m >> back & 1)) continue; int right = t.report[i].x >= 960, bit = 1 << (back * 2 + right); gPad |= right ? 0x8000 : 0x4000; if (!(said & bit)) { said |= bit; say("%s by the %s touch\n", right ? "ZR" : "ZL", back ? "rear" : "front"); }
     }
+    // all on one screen: what the 3DS has only on the glass has a button
+    static u32 last; const u32 down = c.buttons & ~last; last = c.buttons; static u64 until; static u16 x, y; const int state = one ? hudState() : -1; auto press = [&](u16 X, u16 Y) { x = X; y = Y; until = now() + 100000; };
+    if (state == HUD_PLAY) { gPad &= ~8u; if (down & SCE_CTRL_START) press(215, 222); else if (down & SCE_CTRL_UP) press(28, 212); else if (down & SCE_CTRL_DOWN) press(160, 220); else if (down & SCE_CTRL_LEFT) press(28, 120); else if (down & SCE_CTRL_RIGHT) press(28, 28); }
+    else if (state == HUD_ITEMS && hudTab()) { gPad &= ~8u; if (down & SCE_CTRL_START) { if (hudTab() == 1) press(212, 224); else press(112, 224); } }
+    if (until > now()) { gTouch = true; gTouchX = x; gTouchY = y; }
 }
 // the GPU's work: a thread of its own does it, in the order it was given, while the program goes on as on the 3DS
 struct Work { u32 c[8]; }; static Work gWork[256]; static std::atomic<u32> gWorkIn, gWorkOut; static SceUID gWorkGo;
@@ -137,12 +145,12 @@ int main() {
     scePowerSetArmClockFrequency(444); scePowerSetBusClockFrequency(222); scePowerSetGpuClockFrequency(222); scePowerSetGpuXbarClockFrequency(166);
     sceIoMkdir("ux0:data", 0777); sceIoMkdir(DIR, 0777); for (const char* n : {"/mm3d_log.txt", "/mm3d_out.txt"}) sceIoRemove((std::string(DIR) + n).c_str());
     psvDebugScreenInit(); gLog = sceIoOpen(DIR "/mm3d_log.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777); freopen(DIR "/mm3d_out.txt", "w", stdout); setvbuf(stdout, nullptr, _IONBF, 0);
-    say("mm3d-vita, test 3\n\n");
+    say("mm3d-vita, test 4\n\n");
     static std::string rom = find(); if (rom.empty()) { say("No game: put your own copy (.3ds or .cci, decrypted) in " DIR "\n"); hostEnd(1); }
     say("game: %s\n", rom.c_str()); gSaves = DIR "/saves";
     if (!memoryInit()) { say("no memory\n"); hostEnd(2); }
     say("memory: program %08x linear %08x\n", (u32)(uintptr_t)gProgram.at, (u32)(uintptr_t)gLinear.at);
-    menuLoad();
+    menuLoad(); if (!textLoad("app0:font.bin")) say("no font for the text\n");
     if (!programLoad(rom.c_str())) { say("it does not load: it has to be the American version 1.1 (revision 1), decrypted\n"); hostEnd(3); } romPrograms();
     say("loaded in %.1f s\n", now() / 1e6); sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG); sceTouchSetSamplingState(SCE_TOUCH_PORT_FRONT, SCE_TOUCH_SAMPLING_STATE_START); sceTouchSetSamplingState(SCE_TOUCH_PORT_BACK, SCE_TOUCH_SAMPLING_STATE_START); sceIoMkdir(DIR "/saves", 0777);
     gLanguage = menuLanguage() ? menuLanguage() : systemLanguage(); say("language: %d\n", gLanguage);
