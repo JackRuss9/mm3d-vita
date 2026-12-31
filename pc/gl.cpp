@@ -8,6 +8,7 @@
 #include <cmath>
 #include "replay.h"
 #include "../src/hud.h"
+bool gHudHold;
 #include "../src/text.h"
 #include <unordered_map>
 static const int W[2] = {960, 640}, Hh[2] = {544, 480}; static GLuint gFbo[2], gColor[2];

@@ -56,6 +56,7 @@ Opened with **D-pad right + Square**, and kept in `ux0:data/mm3d/settings.txt`.
 
 | Setting | Values | Default |
 | --- | --- | --- |
+| Capture with L and R | off, the picture, the picture and the last second | the last second |
 | Gyroscope | off, on | on |
 | HD text | off, on | on |
 | Keep vertices (faster) | off, on | on |
@@ -85,7 +86,14 @@ The front touch works on the items, the menus, and the small map.
 | In a menu | |
 | --- | --- |
 | L, R | the menu before or after: gear, map, masks, items |
+| START | closes it |
 | SELECT | shows or hides what the chosen thing is; in the map, the place's own map large or beside that of Termina |
+
+### Captures
+
+L and R pressed together keep the picture in `ux0:data/mm3d/captures/`, and with it
+the last second of drawing in a `.bin`, for looking for errors. That file has data of
+the game: do not publish it.
 
 Saved games are in `ux0:data/mm3d/saves/`.
 

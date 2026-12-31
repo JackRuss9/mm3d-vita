@@ -125,3 +125,11 @@ ADPCM, filters, mixing, delay) is written again and runs on another core.
 - `vita/main.cpp` has a thread that writes down where the program is if its pictures stop.
 - A shader that is not in the list is made while playing, and what needs it is not drawn until then. The thread that makes
   them only began after a start with something to prepare: from the second start on, new things were never seen.
+
+## After test 8
+
+- The menus: *(0x72F5BC) + 8 is the open one and + 0xC the next. `src/one.cpp` writes the next one itself instead of touching
+  tabs, makes the menus' films twelve times faster (0x179E7C) and keeps the last picture until the new one has settled.
+- A flash of light still comes on the console and never on a PC. `vita/moment.cpp` keeps the draws of the last second or so,
+  written down when L and R are pressed together; `tools/moment.py` reads them.
+- The upper screen is drawn straight into what is shown when it fills it.

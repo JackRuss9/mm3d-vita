@@ -3,6 +3,8 @@
 #ifndef __vita__
 // On a PC, for looking at the program with no console: no picture; the GPU's work is listed or kept in a file.
 #include "ctr.h"
+#include "hud.h"
+bool gHudHelp;
 #include "pica.h"
 #include "dsp.h"
 #include <cstdlib>
@@ -25,7 +27,8 @@ static bool gTr[2]; static int gDr[2], gPresents; extern int gFrameNow;
 #include <unordered_map>
 // STILL=1: whether what is drawn from stays as it is between the program's notices of having written
 static std::vector<std::array<u32, 3>> gNotices; static u32 gNotice = 1; static u32 gNoticeBytes;
-void gpuTouched(const void* p, u32 n) { if (!getenv("STILL")) return; u32 a = (u32)(uintptr_t)p; gNotice++; gNoticeBytes += n; if (gNotices.size() > 4000) gNotices.erase(gNotices.begin(), gNotices.begin() + 2000); gNotices.push_back({a, a + n, gNotice}); }
+void renderTouched(u32, u32); u32 toPhysical(const void*); extern int gFrameNow; int gOffSay;
+void gpuTouched(const void* p, u32 n) { if (getenv("OFFS")) { static int k; if (gFrameNow >= 2700 && k++ < 40) printf("NOTICE frame %d %08x %x\n", gFrameNow, toPhysical(p), n); if (u32 a = toPhysical(p)) renderTouched(a, n); } if (!getenv("STILL")) return; u32 a = (u32)(uintptr_t)p; gNotice++; gNoticeBytes += n; if (gNotices.size() > 4000) gNotices.erase(gNotices.begin(), gNotices.begin() + 2000); gNotices.push_back({a, a + n, gNotice}); }
 static void still(const Draw& d) {
     struct Seen { u64 hash; u32 when; int frame; }; static std::unordered_map<u64, Seen> all; static u64 same, touched, changed, broken, fresh, bytes; static int last;
     for (int i = 0; i < d.streams; i++) { const Stream& s = d.stream[i]; if (!s.size) continue; u64 h = 7; const u8* b = s.at; for (u32 k = 0; k < s.size; k++) h = (h ^ b[k]) * 0x100000001b3ull; u64 key = (u64)(u32)(uintptr_t)s.at << 32 | s.size; auto it = all.find(key); if (it == all.end()) { fresh += s.size; all[key] = {h, gNotice, gFrameNow}; continue; }
@@ -75,6 +78,7 @@ static void state() { // FULL=form: as late in a game, with something on each bu
     static const char* poke = getenv("POKE"); if (poke && gFrame >= gWarpAt - 100 && gFrame % 20 == 0) { u32 o, n, v; if (sscanf(poke, "%x:%x:%x", &o, &n, &v) == 3) memset(save(o), (int)v, n); } // of the saved game: from, how many, with what
     static const char* opens = getenv("OPEN"); if (opens) { // OPEN=frame:screen,...: asks for a menu as the game itself does (3 gear, 4 items, 5 map, 6 masks)
         u32* c = (u32*)place(0x72F5BC); static u32 was[5]; for (const char* q = opens; *q;) { int f, k, z = 0; if (sscanf(q, "%d:%d%n", &f, &k, &z) != 2) break; if (gFrame == f) { c[3] = *(u32*)place(0x656B00 + 4 * k); printf("OPEN %d at %d: %x\n", k, gFrame, c[3]); } q += z; if (*q == ',') q++; }
+        { static u32 f; u8* g = c[1] ? (u8*)(uintptr_t)*(u32*)(uintptr_t)(c[1] + 0x16C) : nullptr; if (g && g[0x13D] == 4) { u32 v = *(u32*)(g + 0xAAC) ^ g[0xCCAC] << 16 ^ *(u32*)(g + 0xCAB0) * 3; if (v != f) { f = v; printf("FLAGS frame %d: %x bars %d cab0 %x caad %x fn %x %x\n", gFrame, *(u32*)(g + 0xAAC), g[0xCCAC], *(u32*)(g + 0xCAB0), g[0xCAAD], *(u32*)(g + 0xCAA0), *(u32*)(g + 0xCAA8)); } } }
         if (memcmp(was, c, 20)) { memcpy(was, c, 20); int a = -1, n = -1; for (int k = 0; k < 8; k++) { u32 v = *(u32*)place(0x656B00 + 4 * k); if (v == c[2]) a = k; if (v && v == c[3]) n = k; } printf("SCREEN frame %d: %d, next %d, flags %x\n", gFrame, a, n, c[4]); } }
     static const char* touches = getenv("TOUCH"); if (touches) for (const char* q = touches; *q;) { int f, x, y, n, z = 0; if (sscanf(q, "%d:%d:%d:%d%n", &f, &x, &y, &n, &z) != 4) break; if (gFrame >= f && gFrame < f + n) { gTouch = true; gTouchX = (u16)x; gTouchY = (u16)y; } q += z; if (*q == ',') q++; }
 }
@@ -85,6 +89,7 @@ static void monkey() { // plays, always alike
         r = r * 1103515245 + 12345; gTouch = (r >> 16 & 15) == 0; gTouchX = (r >> 20) % 320; gTouchY = (r >> 12) % 240; }
     if (gFrame % 12 == 6) { gPad = 0; gTouch = false; }
     static const char* keys = getenv("KEYS"); static int from = getenv("KEYSFROM") ? atoi(getenv("KEYSFROM")) : 0; if (keys && gFrame >= from) { gPad = 0; gPadX = gPadY = 0; gTouch = false; for (const char* q = keys; *q;) { char* e; u32 f = (u32)strtoul(q, &e, 10), b = *e == ':' ? (u32)strtoul(e + 1, &e, 16) : 0; if ((u32)gFrame >= f && (u32)gFrame < f + 6) { gPad = b & 0xFFFF; gPadY = b >> 16 & 1 ? 150 : b >> 17 & 1 ? -150 : 0; gPadX = b >> 18 & 1 ? 150 : b >> 19 & 1 ? -150 : 0; } q = *e == ',' ? e + 1 : e; if (*e && *e != ',') break; } } // KEYS=frame:buttons,...
+    if (getenv("ONE")) { bool main = *(u32*)place(0x72F5C4) && *(u32*)place(0x72F5C4) == *(u32*)place(0x656B04); oneScreen(true, main); static bool was; if (was != gHudHold) { was = gHudHold; printf("HOLD %d frame %d\n", was, gFrame); } }
     static int second = -1; if (second < 0) second = getenv("CSTICK") ? atoi(getenv("CSTICK")) : 0; if (second) gPadCX = (s16)second; // (the second stick held to one side)
 }
 void gpuSwap(int, const u32*) {}
@@ -138,7 +143,7 @@ void hostClear(void* p, u32 n) { __builtin___clear_cache((char*)p, (char*)p + n)
 int main(int n, char** v) {
     setvbuf(stdout, nullptr, _IOFBF, 65536);
     for (int i = 2; i < n; i++) { if (!strcmp(v[i], "-t")) gTrace++; else if (!strcmp(v[i], "-n")) gStop = atoi(v[++i]); else if (!strcmp(v[i], "-l")) gList = fopen(v[++i], "a"); else if (!strcmp(v[i], "-g")) { sscanf(v[++i], "%d:%d", &gFrom, &gTo); extern bool gDspQuick; gDspQuick = true; gStop = 1 << 30; } else if (!strcmp(v[i], "-w")) gWave = fopen(v[++i], "wb"); else if (!strcmp(v[i], "-m")) gMonkey = atoi(v[++i]); else if (!strcmp(v[i], "-d")) gDumpAt = atoi(v[++i]); }
-    if (!memoryInit() || !programLoad(v[1])) return 1;
+    oneHooks(); if (!memoryInit() || !programLoad(v[1])) return 1;
     romPrograms();
     if (getenv("LEARN")) learn(v[1]);
     struct sigaction a = {}; a.sa_sigaction = fault; a.sa_flags = SA_SIGINFO | SA_ONSTACK; sigaction(SIGSEGV, &a, nullptr); sigaction(SIGILL, &a, nullptr); sigaction(SIGBUS, &a, nullptr);

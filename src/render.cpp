@@ -60,13 +60,22 @@ void decodeTexture(const u8* p, u32 format, u32 w, u32 h, u32* out) {
 }
 // what is drawn or copied somewhere that is no screen, for use as a texture
 struct Off { u32 at, w, h, size; int id; u32 stamp; bool good; }; static std::vector<Off> gOff; static u32 gMain;
-static void offTouched(u32 pa, u32 size) { for (Off& o : gOff) if (o.good && o.at < pa + size && pa < o.at + o.size) o.good = false; } // (at once: the list of what was touched forgets the oldest, and one can be made once and used for long)
+#ifndef __vita__
+extern int gFrameNow; __attribute__((weak)) int gFrameNow; static const bool gSayOff = getenv("OFFS"); static int gOffSaid;
+#define OFFSAY(...) if (gSayOff && gFrameNow >= 2700 && gOffSaid++ < 400) printf("OFF " __VA_ARGS__)
+#else
+#define OFFSAY(...)
+#endif
+static void offTouched(u32 pa, u32 size) { for (Off& o : gOff) if (o.good && o.at < pa + size && pa < o.at + o.size) { OFFSAY("frame %d: %x %dx%d touched by %x %x\n", gFrameNow, o.at, o.w, o.h, pa, size); o.good = false; } } // (at once: the list of what was touched forgets the oldest, and one can be made once and used for long)
 static Off& off(u32 at, u32 w, u32 h) {
     u32 k = 8; while (k < h) k *= 2; h = k; for (Off& o : gOff) if (o.at == at && o.w == w && o.h == h) return o; else if (o.at < at + w * h * 4 && at < o.at + o.size) o.good = false;
     gOff.push_back({at, w, h, w * h * 4, devTarget(w, h), 0, false}); return gOff.back();
 }
 static int texture(u32 at, u32 w, u32 h, u32 format, u32 levels) {
-    for (Off& o : gOff) if (o.good && o.at == at && o.w == w && o.h == h) return o.id;
+    for (Off& o : gOff) if (o.good && o.at == at && o.w == w && o.h == h) { OFFSAY("frame %d: %x %dx%d used, stamp %u now %u\n", gFrameNow, at, w, h, o.stamp, gTouch); return o.id; }
+#ifndef __vita__
+    for (Off& o : gOff) if (o.at < at + w * h * 4 && at < o.at + o.size) OFFSAY("frame %d: MEMORY %x %dx%d f%d read where %x %dx%d was, good %d\n", gFrameNow, at, w, h, format, o.at, o.w, o.h, o.good);
+#endif
     if (format > 13 || !w || !h) { static int said; if (said++ < 20) printf("DROP texture %x %d %d %d\n", at, w, h, format); return -1; }
     const u32 nw = w, nh = h; if (w < 8) w = 8; if (h < 8) h = 8; // (a narrow one is the corner of a tile: it is made as wide as the tile)
     while (levels > 1 && ((w >> (levels - 1)) < 8 || (h >> (levels - 1)) < 8)) levels--;
@@ -213,7 +222,7 @@ void rDraw(bool indexed) {
     if (vh == 320 && vw == 240) target = 1, w = vw, h = vh; else if (vh == 400 && (vw == 240 || vw == 480)) target = 0, w = vw, h = vh; d.target = target; d.off = -1;
     if (u32 at = r[0x11D] << 3; gMain && at != gMain) { // not a screen
         u32 fw = r[0x11E] & 0x7FF, fh = (r[0x11E] >> 12 & 0x3FF) + 1; if (r[0x117] >> 16 & 7 || fw > 512 || fh > 512 || !fw) { static int said; if (said++ < 5) printf("drawn elsewhere: %x %ux%u %x\n", at, fw, fh, r[0x117]); return; }
-        Off& o = off(at, fw, fh); o.good = true; o.stamp = gTouch; d.off = o.id; d.depthTest = 1; d.depthWrite = 0; d.view[0] = (float)(r[0x68] & 0x3FF) / o.w; d.view[1] = (float)(r[0x68] >> 16 & 0x3FF) / o.h; d.view[2] = vw / o.w; d.view[3] = vh / o.h;
+        Off& o = off(at, fw, fh); if (!o.good) OFFSAY("frame %d: %x %ux%u drawn\n", gFrameNow, at, fw, fh); o.good = true; o.stamp = gTouch; d.off = o.id; d.depthTest = 1; d.depthWrite = 0; d.view[0] = (float)(r[0x68] & 0x3FF) / o.w; d.view[1] = (float)(r[0x68] >> 16 & 0x3FF) / o.h; d.view[2] = vw / o.w; d.view[3] = vh / o.h;
         d.view[1] += 1 - (float)fh / o.h;
     } else { d.view[0] = (float)(r[0x68] & 0x3FF) / w; d.view[1] = (float)(r[0x68] >> 16 & 0x3FF) / h; d.view[2] = vw / w; d.view[3] = vh / h; }
     u32 clip = 0; if ((r[0x65] & 3) == 3) { // the scissor, when it takes something away

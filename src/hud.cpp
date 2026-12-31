@@ -8,7 +8,7 @@ int gHudOn; bool gHudMap = true; int gHudCut[4]; bool gHudCutOn; // what is put 
 struct Box { float x, y, w, h; };
 struct Kept { Draw d; float c[96][4], fixed[12][4]; std::vector<u8> data; std::vector<u16> index; std::vector<Box> quad; bool quads, cover; }; // quads: made of rectangles whose places are among the constants; cover: a shade over all of it
 struct List { std::vector<Kept*> all; size_t n = 0; void clear() { n = 0; } Kept& next() { if (n == all.size()) all.push_back(new Kept()); return *all[n++]; } };
-static List gLow, gUp; static bool gDone, gTitle, gGyro; bool gHudPutting, gHudHelp, gHudHold; static volatile int gState, gPage; static std::unordered_map<u64, Recipe> gRecipe; static float gShade, gCursor;
+static List gLow, gUp; static bool gDone, gTitle, gGyro; bool gHudPutting, gHudHelp; static volatile int gState, gPage; static std::unordered_map<u64, Recipe> gRecipe; static float gShade, gCursor;
 int hudPage() { return gHudOn ? gPage : -1; }
 int hudState() { return gHudOn ? gState : HUD_OTHER; }
 // the pieces while playing, about as the mod for one screen of Ocarina of Time has them: which part of the lower screen
