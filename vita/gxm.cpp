@@ -46,6 +46,7 @@ static void* ring(u32 n, u32 align = 16) { gRingAt = (gRingAt + align - 1) & ~(a
 
 static void black(u32* p, int x, int y, int w, int h) { if (w > 0) for (int j = y; j < y + h; j++) memset(p + j * 960 + x, 0, w * 4); }
 static void showCallback(const void* d) {
+    { static u32 last; const u32 v = sceDisplayGetVcount(), n = v - last; last = v; gGpu.pace[n < 1 ? 0 : n > 4 ? 3 : n - 1]++; } // (how many of the screen's 60ths the last one stayed)
     u32* px = (u32*)*(void* const*)d; if (menuLower() == 3) ; else if (menuLower() == 1) black(px, 725, 141, 235, 403); else if (!menuWide()) { black(px, 0, 0, 27, 544); black(px, 933, 0, 27, menuLower() == 0 ? 352 : 544); } // (what the two screens leave)
     menuDraw(*(void* const*)d);
     SceDisplayFrameBuf f; memset(&f, 0, sizeof f); f.size = sizeof f; f.base = *(void* const*)d; f.pitch = 960; f.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8; f.width = 960; f.height = 544;
@@ -394,10 +395,11 @@ void gpuPresent(bool dialog) { // (dialog: the last picture again, with the syst
     if (!dialog) small(); if (gScene < 0) { const bool c = gClear; gClear = false; beginScene(1); gDrawn[1] = false; gClear = c; } gSlotFrame[gSlot] = gFrameNo; endScene(gFrameNo); if (!dialog) momentFrame(gFrameNo); momentSet(menuCapture() == 2);
     if (dialog) { SceCommonDialogUpdateParam u; memset(&u, 0, sizeof u); u.renderTarget.colorSurfaceData = gShow[gBack].data; u.renderTarget.surfaceType = SCE_GXM_COLOR_SURFACE_LINEAR; u.renderTarget.colorFormat = SCE_GXM_COLOR_FORMAT_U8U8U8U8_ABGR; u.renderTarget.width = 960; u.renderTarget.height = 544; u.renderTarget.strideInPixels = 960; u.displaySyncObject = gShow[gBack].sync; sceCommonDialogUpdate(&u); }
     if (dialog || (flip && !gHudHold)) { // (held: the picture is made as ever, and nobody sees it)
-        sceGxmPadHeartbeat(&gShow[gBack].color, gShow[gBack].sync); void* a = gShow[gBack].data; sceGxmDisplayQueueAddEntry(gShow[gFront].sync, gShow[gBack].sync, &a); gFront = gBack; gBack = (gBack + 1) % 3;
+        sceGxmPadHeartbeat(&gShow[gBack].color, gShow[gBack].sync); void* a = gShow[gBack].data; const u64 q0 = sceKernelGetProcessTimeWide(); sceGxmDisplayQueueAddEntry(gShow[gFront].sync, gShow[gBack].sync, &a); gGpu.queueUs += (u32)(sceKernelGetProcessTimeWide() - q0); gFront = gBack; gBack = (gBack + 1) % 3;
     }
     keptOld(); gGpu.keptKb = gKeptBytes >> 10; gHudOn = menuLower() == 3; gHudMap = menuMap(); gTextHd = menuText(); renderFrame(); if (gTexBytes > gArenaSize / 100 * 80) renderFree(150, gTexBytes - gArenaSize / 100 * 65); gFrameNo++; gSlot = (gSlot + 1) % 3; gRingAt = 0; // the next part of the vertices' memory: when the GPU is through with it
-    while (gSlotFrame[gSlot] && (s32)(gNotes[gSlot] - gSlotFrame[gSlot]) < 0) { SceGxmNotification w = {(unsigned int*)gNotes + gSlot, gSlotFrame[gSlot]}; if (sceGxmNotificationWait(&w) < 0) break; }
+    const u64 n0 = sceKernelGetProcessTimeWide(); while (gSlotFrame[gSlot] && (s32)(gNotes[gSlot] - gSlotFrame[gSlot]) < 0) { SceGxmNotification w = {(unsigned int*)gNotes + gSlot, gSlotFrame[gSlot]}; if (sceGxmNotificationWait(&w) < 0) break; }
     size_t k = 0; for (auto& g : gGone) if (g.frame + 3 < gFrameNo) sceClibMspaceFree(gArena, g.p); else gGone[k++] = g; gGone.resize(k);
+    gGpu.gpuWaitUs += (u32)(sceKernelGetProcessTimeWide() - n0); if (gSlotFrame[gSlot]) momentDone(gSlotFrame[gSlot]);
     gGpu.frames++; gGpu.waitUs += (u32)(sceKernelGetProcessTimeWide() - t0);
 }

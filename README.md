@@ -92,7 +92,8 @@ The front touch works on the items, the menus, and the small map.
 ### Captures
 
 L and R pressed together keep the picture in `ux0:data/mm3d/captures/`, and with it
-the last second of drawing in a `.bin`, for looking for errors. That file has data of
+the last second of drawing in a `.bin`, for looking for errors. With that setting, a
+flash of light in the picture is saved by itself too, six times at most. That file has data of
 the game: do not publish it.
 
 Saved games are in `ux0:data/mm3d/saves/`.

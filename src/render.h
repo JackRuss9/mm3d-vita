@@ -26,6 +26,7 @@ u32 lightOfVertex(u32 kind); u32 lightOfFragment(u32 kind); // what each of the 
 void renderProgram(const u8* dvlb, u32 size); // the program's own vertex programs, for knowing them again: a list of shaders names them by what is in them
 std::string fragmentText(const u32* r, u32 flags); // 1, 2, 4: its textures, 8: fog, 0x2000: the third has the second's place, 0x200: the alpha that comes out is alpha.y
 enum { LIGHT = 0x2FF }; // a register that the PICA has not: 1 lit, 2-6 the number of lights, 0x10 what shines comes from a table, 0x20 a normal map, 0xC0 its unit, 0x100 the table is signed, 0x1000 << i a light at a place, 0x10000 << i one on both sides, 0x100000 << i one with a reach, 0x200 a second table by the angle to the eye (0x2000000: by the half way), 0x800 the first by the eye, 0x1000000 and 0x4000000 the alpha of what is lit and of what shines from a third by the eye (0x10000000: by the half way of the first light)
+struct RenderCost { u32 hashes, notices, noticed, textureUs; u64 bytes; }; extern RenderCost gCost;
 struct Recipe { bool vertex; u64 key; u32 r[0x300]; Attribute attribute[12]; int attributes; u32 flags; u32 id; const PicaShader* code; };
 void vertexKey(Recipe& q); void fragmentKey(Recipe& q); // from r and the rest
 std::string recipeLine(const Recipe& q); bool recipeRead(const char* line, Recipe& q);

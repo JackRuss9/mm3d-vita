@@ -28,7 +28,7 @@ static bool gTr[2]; static int gDr[2], gPresents; extern int gFrameNow;
 // STILL=1: whether what is drawn from stays as it is between the program's notices of having written
 static std::vector<std::array<u32, 3>> gNotices; static u32 gNotice = 1; static u32 gNoticeBytes;
 void renderTouched(u32, u32); u32 toPhysical(const void*); extern int gFrameNow; int gOffSay;
-void gpuTouched(const void* p, u32 n) { if (getenv("OFFS")) { static int k; if (gFrameNow >= 2700 && k++ < 40) printf("NOTICE frame %d %08x %x\n", gFrameNow, toPhysical(p), n); if (u32 a = toPhysical(p)) renderTouched(a, n); } if (!getenv("STILL")) return; u32 a = (u32)(uintptr_t)p; gNotice++; gNoticeBytes += n; if (gNotices.size() > 4000) gNotices.erase(gNotices.begin(), gNotices.begin() + 2000); gNotices.push_back({a, a + n, gNotice}); }
+void gpuTouched(const void* p, u32 n) { static const bool real = getenv("REAL"); if (real) { if (u32 a = toPhysical(p)) renderTouched(a, n); static int now; if (gFrameNow != now) { now = gFrameNow; renderFrame(); } static int last; if (gFrameNow >= last + 200) { printf("COST frame %d: a frame %.1f hashes of %.1f KB, %.1f notices of %.0f KB\n", gFrameNow, gCost.hashes / 200., gCost.bytes / 204800., gCost.notices / 200., gCost.noticed / 200.); memset(&gCost, 0, sizeof gCost); last = gFrameNow; } } if (getenv("OFFS")) { static int k; if (gFrameNow >= 2700 && k++ < 40) printf("NOTICE frame %d %08x %x\n", gFrameNow, toPhysical(p), n); if (u32 a = toPhysical(p)) renderTouched(a, n); } if (!getenv("STILL")) return; u32 a = (u32)(uintptr_t)p; gNotice++; gNoticeBytes += n; if (gNotices.size() > 4000) gNotices.erase(gNotices.begin(), gNotices.begin() + 2000); gNotices.push_back({a, a + n, gNotice}); }
 static void still(const Draw& d) {
     struct Seen { u64 hash; u32 when; int frame; }; static std::unordered_map<u64, Seen> all; static u64 same, touched, changed, broken, fresh, bytes; static int last;
     for (int i = 0; i < d.streams; i++) { const Stream& s = d.stream[i]; if (!s.size) continue; u64 h = 7; const u8* b = s.at; for (u32 k = 0; k < s.size; k++) h = (h ^ b[k]) * 0x100000001b3ull; u64 key = (u64)(u32)(uintptr_t)s.at << 32 | s.size; auto it = all.find(key); if (it == all.end()) { fresh += s.size; all[key] = {h, gNotice, gFrameNow}; continue; }
@@ -45,7 +45,7 @@ void keepState() {
             for (const Region& r : all) { u32 h[2] = {(u32)(uintptr_t)r.at, r.size}; fwrite(h, 4, 2, f); fwrite(r.at, 1, r.size, f); } fclose(f); }
 }
 void gpuCommand(const u32* c) {
-    u32 k = c[0] & 0xFF; if (k < 8) gKinds[k]++;
+    u32 k = c[0] & 0xFF; if (k < 8) gKinds[k]++; if (getenv("KINDS")) { static u32 n[8], b[8]; static int last; if (k < 8) { n[k]++; b[k] += k == 0 ? c[3] : k == 1 ? c[2] : 0; } if (gFrame >= last + 200) { last = gFrame; printf("KINDS %d:", gFrame); for (int i = 0; i < 5; i++) printf(" %d: %.1f x, %.1f KB;", i, n[i] / 200., b[i] / 204800.); printf("\n"); memset(n, 0, sizeof n); memset(b, 0, sizeof b); } }
     if (getenv("SEQ")) { int k = c[0] & 0xFF; if (k == 3) printf("seq %d transfer %08x>%08x %x %x %x\n", gFrame, toPhysical((void*)(uintptr_t)c[1]), toPhysical((void*)(uintptr_t)c[2]), c[3], c[4], c[5]); else if (k == 2) printf("seq %d fill %08x %x, %08x %x (%x)\n", gFrame, toPhysical((void*)(uintptr_t)c[1]), c[2], toPhysical((void*)(uintptr_t)c[4]), c[5], c[7]); }
     if (gDump) fwrite(c, 4, 8, gDump);
     if (gDump) { u32 m[3] = {toPhysical((void*)(uintptr_t)c[1]), toPhysical((void*)(uintptr_t)c[2]), 0}; fwrite(m, 4, 3, gDump); }

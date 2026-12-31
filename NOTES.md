@@ -133,3 +133,8 @@ ADPCM, filters, mixing, delay) is written again and runs on another core.
 - A flash of light still comes on the console and never on a PC. `vita/moment.cpp` keeps the draws of the last second or so,
   written down when L and R are pressed together; `tools/moment.py` reads them.
 - The upper screen is drawn straight into what is shown when it fills it.
+- The program says in every picture that all of its memory may have been written, so every texture in use was looked at
+  whole: 0.8 MB a picture in A Link Between Worlds, 1.3 MB in a menu of Majora's Mask 3D, about 15 ms of the picture's
+  thread, which no measure in the log explained. Now what has been still for a while is only looked at in part (`lookSame`).
+- A flash is also looked for in the small pictures (`look` in `vita/moment.cpp`): much lighter than before and
+  than after, for one to eight pictures. It goes to the log with what is drawn only then, and the best are saved.

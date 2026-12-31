@@ -8,15 +8,36 @@
 #include <unordered_map>
 #include <vector>
 u32 gHashed; // bytes of textures that were looked at again
-static u64 hash(const void* p, size_t n, u64 h) { const u32* w = (const u32*)p; for (n /= 4; n--;) { h = (h ^ *w++) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; } return h; }
+RenderCost gCost; // (how much was looked at, for the log)
+static u64 hash(const void* p, size_t n, u64 h) { gCost.hashes++; gCost.bytes += n; const u32* w = (const u32*)p; for (n /= 4; n--;) { h = (h ^ *w++) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; } return h; }
 
 // ---- textures
+// Whether one is still the same. The program says that all of its memory may have been written, in each picture, so they are looked
+// at again and again: 1.3 MB for a menu, 15 ms of the console's time when done plainly. So: four words at once; and one that has
+// not changed for a while is only looked at here and there, and one eighth of it whole, another each time.
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+static u32 quick(const u8* p, u32 n) {
+    uint32x4_t a = vdupq_n_u32(0x9E3779B9), b = vdupq_n_u32(0x85EBCA77); const uint32x4_t k = vdupq_n_u32(0xCC9E2D51);
+    for (; n >= 32; n -= 32, p += 32) { __builtin_prefetch(p + 192); a = vmulq_u32(veorq_u32(a, vld1q_u32((const u32*)p)), k); b = vmulq_u32(veorq_u32(b, vld1q_u32((const u32*)(p + 16))), k); a = veorq_u32(a, vshrq_n_u32(a, 15)); b = veorq_u32(b, vshrq_n_u32(b, 15)); }
+    u32 v[8]; vst1q_u32(v, a); vst1q_u32(v + 4, b); u32 h = 1; for (u32 x : v) { h = (h ^ x) * 0x1B873593; h ^= h >> 15; } for (; n >= 4; n -= 4, p += 4) { h = (h ^ *(const u32*)p) * 0x1B873593; h ^= h >> 15; } return h;
+}
+#else
+static u32 quick(const u8* p, u32 n) { u32 h = 1; for (; n >= 4; n -= 4, p += 4) { h = (h ^ *(const u32*)p) * 0x1B873593; h ^= h >> 15; } return h; }
+#endif
+struct Look { u32 part[8], some, calm, frame, need; }; // calm: how often it was the same
+static u32 lookSome(const u8* p, u32 size) { u32 h = 7; for (u32 at = 0; at + 32 <= size; at += 1024) { for (int i = 0; i < 8; i++) h = (h ^ ((const u32*)(p + at))[i]) * 0x1B873593, h ^= h >> 15; } gCost.bytes += size / 32; return h; }
+static u32 lookPart(const u8* p, u32 size, u32 i) { const u32 z = (size / 8 + 31) & ~31u, at = z * i; if (at >= size) return 0; const u32 n = i == 7 || at + z > size ? size - at : z; gCost.bytes += n; return quick(p + at, n); }
+static u64 lookAll(const u8* p, u32 size, Look& l) { gCost.hashes++; for (u32 i = 0; i < 8; i++) l.part[i] = lookPart(p, size, i); l.some = lookSome(p, size); return hash(l.part, 32, size); }
+static bool lookSame(const u8* p, u32 size, Look& l, u32 frame) { // (false: it has to be looked at whole)
+    if (size < 2048 || l.calm < l.need) return false; if (l.frame == frame) return true; l.frame = frame; const u32 i = l.calm++ & 7; if (lookSome(p, size) == l.some && lookPart(p, size, i) == l.part[i]) return true; l.calm = 0; l.need = 600; return false;
+}
 struct Big { int id; u32 seen, refs, bytes; }; static std::unordered_map<u64, Big> gBig; // the large ones, by what is in them: the program has the same font at two places, and again each time it opens a menu
-struct Texture { u32 at, size, w, h, format, levels; int id; u64 hash; u32 seen, checked; Big* big; u64 bigKey; u32 changed; };
+struct Texture { u32 at, size, w, h, format, levels; int id; u64 hash; u32 seen, checked; Big* big; u64 bigKey; u32 changed; Look look; };
 static std::unordered_map<u64, Texture> gTextures; static u32 gFrame = 1, gTouch = 1;
 struct Touched { u32 at, end, when; }; static std::vector<Touched> gTouched;
 static void offTouched(u32 pa, u32 size);
-void renderTouched(u32 pa, u32 size) { gTouch++; offTouched(pa, size); if (gTouched.size() > 256) gTouched.erase(gTouched.begin(), gTouched.begin() + 128), gTouched[0] = {0, ~0u, gTouch}; if (!gTouched.empty() && gTouched.back().at <= pa && gTouched.back().end >= pa + size) { gTouched.back().when = gTouch; return; } gTouched.push_back({pa, pa + size, gTouch}); }
+void renderTouched(u32 pa, u32 size) { gCost.notices++; gCost.noticed += size >> 10; gTouch++; offTouched(pa, size); if (gTouched.size() > 256) gTouched.erase(gTouched.begin(), gTouched.begin() + 128), gTouched[0] = {0, ~0u, gTouch}; if (!gTouched.empty() && gTouched.back().at <= pa && gTouched.back().end >= pa + size) { gTouched.back().when = gTouch; return; } gTouched.push_back({pa, pa + size, gTouch}); }
 static bool touchedSince(u32 at, u32 size, u32 when) { for (size_t i = gTouched.size(); i-- && gTouched[i].when > when;) if (gTouched[i].at < at + size && at < gTouched[i].end) return true; return false; }
 bool renderStill(u32 pa, u32 size, u32& when) { const bool s = when && (when == gTouch || !touchedSince(pa, size, when)); when = gTouch; return s; }
 static const u8 kBits[16] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8, 0, 0};
@@ -71,6 +92,12 @@ static Off& off(u32 at, u32 w, u32 h) {
     u32 k = 8; while (k < h) k *= 2; h = k; for (Off& o : gOff) if (o.at == at && o.w == w && o.h == h) return o; else if (o.at < at + w * h * 4 && at < o.at + o.size) o.good = false;
     gOff.push_back({at, w, h, w * h * 4, devTarget(w, h), 0, false}); return gOff.back();
 }
+#ifdef __vita__
+extern "C" u64 sceKernelGetProcessTimeWide(void);
+static u64 micros() { return sceKernelGetProcessTimeWide(); }
+#else
+static u64 micros() { return 0; }
+#endif
 static int texture(u32 at, u32 w, u32 h, u32 format, u32 levels) {
     for (Off& o : gOff) if (o.good && o.at == at && o.w == w && o.h == h) { OFFSAY("frame %d: %x %dx%d used, stamp %u now %u\n", gFrameNow, at, w, h, o.stamp, gTouch); return o.id; }
 #ifndef __vita__
@@ -84,8 +111,8 @@ static int texture(u32 at, u32 w, u32 h, u32 format, u32 levels) {
     u64 key = (u64)at << 32 | (u64)(nw < 8 ? 512 + nw : w / 8) << 20 | (nh < 8 ? 512 + nh : h / 8) << 8 | format << 4 | (gTextHd && format == 11) << 3 | levels; auto it = gTextures.find(key);
     if (it != gTextures.end()) {
         Texture& t = it->second; t.seen = gFrame; if (t.big) t.big->seen = gFrame; if (t.checked == gTouch || !touchedSince(at, size, t.checked)) { t.checked = gTouch; return t.id; }
-        t.checked = gTouch; gHashed += size; u64 x = hash(p, size, 1); if (x == t.hash) return t.id; t.hash = x;
-    } else { Texture t = {at, size, w, h, format, levels, -1, hash(p, size, 1), gFrame, gTouch, nullptr, 0, 0}; it = gTextures.emplace(key, t).first; }
+        t.checked = gTouch; gHashed += size; if (lookSame(p, size, t.look, gFrame)) return t.id; const u64 x = lookAll(p, size, t.look); if (x == t.hash) { t.look.calm++; return t.id; } t.hash = x; t.look.calm = 0; if (t.look.need < 600) t.look.need += 60;
+    } else { Texture t = {at, size, w, h, format, levels, -1, 0, gFrame, gTouch, nullptr, 0, 0, {}}; t.look.need = 30; t.hash = lookAll(p, size, t.look); it = gTextures.emplace(key, t).first; }
     Texture& t = it->second; const bool big = w * h >= 65536; u64 bk = 0;
     if (big) {
         u32 k[5] = {w, h, format, levels, gTextHd && format == 11}; bk = hash(k, sizeof k, t.hash); bool often = t.big && t.changed && gFrame - t.changed < 120; t.changed = gFrame;
@@ -199,12 +226,13 @@ void rDraw(bool indexed) {
     }
     // textures
     static const u32 kUnit[3] = {0x81, 0x91, 0x99};
-    for (int u = 0; u < 3; u++) {
+    const u64 began = micros(); for (int u = 0; u < 3; u++) {
         const u32* t = r + kUnit[u]; Sampler& s = d.sampler[u]; s.texture = -1; if (!(r[0x80] >> u & 1)) continue; u32 format = r[u == 0 ? 0x8E : u == 1 ? 0x96 : 0x9E] & 15;
         u32 lod = t[3], levels = (lod >> 16 & 15) + 1; if (levels > 7) levels = 7;
         s.texture = texture(t[4] << 3, t[1] >> 16 & 0x7FF, t[1] & 0x7FF, format, levels);
         s.magLinear = t[2] >> 1 & 1; s.minLinear = t[2] >> 2 & 1; s.mip = levels > 1; s.maxLevel = levels - 1; s.wrapT = t[2] >> 8 & 7; s.wrapS = t[2] >> 12 & 7; s.bias = (float)((s32)(lod << 19) >> 19) / 256;
     }
+    gCost.textureUs += (u32)(micros() - began);
     // the rest
     static const int at[6] = {0xC0, 0xC8, 0xD0, 0xD8, 0xF0, 0xF8}; auto color = [](u32 c, float* o) { for (int i = 0; i < 4; i++) o[i] = (c >> (8 * i) & 255) / 255.f; };
     for (int i = 0; i < 6; i++) color(r[at[i] + 3], d.tev[i]); color(r[0xFD], d.tev[6]); color(r[0xE1], d.tev[7]); color(r[0x103], d.blendColor);
