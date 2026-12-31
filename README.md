@@ -67,19 +67,24 @@ Opened with **D-pad right + Square**, and kept in `ux0:data/mm3d/settings.txt`.
 
 ### All on one screen
 
-Hearts, magic, rupees, keys, the four items and the small map are on the main
-picture. Menus have both screens side by side, and the ocarina is over the scene.
-The front touch works on all of it. What the 3DS has only on its lower screen
-has a button while playing:
+Placed about as in the SingleScreen mod for Ocarina of Time 3D, but it is this
+project's own code and nothing else is needed. Hearts, magic, rupees, keys, the
+four items and the small map are on the main picture, and the menus fill it.
+The front touch works on the items, the menus, and the small map.
 
-| Vita | Opens |
+| While playing | Opens |
 | --- | --- |
-| START | the items; again, the masks |
+| START | the items |
 | SELECT | the Bombers' Notebook |
-| D-pad up | the ocarina |
-| D-pad down | the map |
+| D-pad up | looking around, or the Pictograph Box |
+| D-pad down | the ocarina |
 | D-pad left | the gear |
-| D-pad right | looking around, or the Pictograph Box |
+| D-pad right | the map |
+
+| In a menu | |
+| --- | --- |
+| L, R | the menu before or after: gear, map, masks, items |
+| SELECT | shows or hides what the chosen thing is |
 
 Saved games are in `ux0:data/mm3d/saves/`.
 

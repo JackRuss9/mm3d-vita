@@ -3,12 +3,12 @@
 #include "pica.h"
 #include <string>
 struct Attribute { u8 stream, type, count, reg; u16 offset; }; // type: 0 s8, 1 u8, 2 s16, 3 f32
-struct Stream { const u8* at; u32 size, stride; };
+struct Stream { const u8* at; u32 size, stride, pa; }; // pa: where that is for the 3DS
 struct Sampler { int texture; u8 wrapS, wrapT, magLinear, minLinear, mip, maxLevel; float bias; };
 struct Draw {
     u64 vsKey, fsKey; int target, off;         // 0 the upper screen, 1 the lower; off: a texture that is drawn in instead, or -1
     int attributes, streams, samplers; Attribute attribute[12]; Stream stream[12]; Sampler sampler[3]; // (texture < 0: not used)
-    const void* indices; bool wide; u32 count, vertices; int prim; // 0 triangles, 1 strip, 2 fan; indices nullptr: in order
+    const void* indices; u32 indicesPa; bool own; bool wide; u32 count, vertices; int prim; // 0 triangles, 1 strip, 2 fan; indices nullptr: in order; own: a copy of ours, not the program's memory
     const float (*c)[4]; const float (*fixed)[4];
     float tev[20][4];                          // six constants, the buffer's, the fog's; the lights': four to be seen by the table, what is seen anyway, the ambient, two more for normal maps, four by the second table
     float light[13][4]; float reach[16][4]; int lights, reaches, lightTexture, rimTexture, edgeTexture; // (reach: how much of each light arrives, by the distance)
@@ -33,6 +33,7 @@ void recipeSet(const Recipe& v, const Recipe& f); // (one that was kept is made 
 void renderFree(u32 age, u32 bytes);           // textures not used for so many frames, the oldest first, until so much is free
 void renderFrame();                            // a frame ends
 void renderTouched(u32 pa, u32 size);          // the program wrote there
+bool renderStill(u32 pa, u32 size, u32& when);  // not since then (0: never looked); when becomes now
 // a device
 int devTexture(int old, int w, int h, int levels, const u32* const* rgba);
 int devAlpha(int old, int w, int h, int levels, const u8* tiles, bool four); // the same with only an alpha (of four bits or eight), in the PICA's own order

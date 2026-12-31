@@ -33,3 +33,12 @@ const u8* textAtlas(const u8* t, u32 w, u32 h, u32 format) {
     }
     return o;
 }
+void textPut(u32* o, int w, int h, const char* s, float x, float line, float size, u32 color, int edge) {
+    if (!gFont) return; const Letter* L = (const Letter*)(gFont + 8); const u8* data = gFont + 8 + gLetters * sizeof(Letter); const float k = size / kCap; float all = 0; for (const char* c = s; *c; c++) all += L[(u8)*c - 32].advance * k; x -= all / 2;
+    u8* a = (u8*)calloc(w * h, 1); if (!a) return;
+    for (const char* c = s; *c; c++) { const Letter& l = L[(u8)*c - 32]; const float x0 = x + l.x * k, y0 = line + l.y * k; for (int j = std::max(0, (int)y0); j < h && j < y0 + l.h * k; j++) for (int i = std::max(0, (int)x0); i < w && i < x0 + l.w * k; i++) { u32 sum = 0; for (int q = 0; q < 16; q++) { int u = (int)floorf((i + (q & 3) * .25f + .125f - x0) / k), v = (int)floorf((j + (q >> 2) * .25f + .125f - y0) / k); if (u >= 0 && v >= 0 && u < l.w && v < l.h) sum += data[l.at + v * l.w + u]; } a[j * w + i] = std::max(a[j * w + i], (u8)(sum / 16)); } x += l.advance * k; }
+    for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) {
+        u32 dark = 0; for (int v = -edge; v <= edge; v++) for (int u = -edge; u <= edge; u++) if (u * u + v * v <= edge * edge + 1 && i + u >= 0 && i + u < w && j + v >= 0 && j + v < h) dark = std::max<u32>(dark, a[(j + v) * w + i + u]);
+        const u32 t = a[j * w + i], was = o[j * w + i], under = was >> 24, cover = std::max(dark, under); if (!cover) continue; u32 r = 0; for (int c = 0; c < 24; c += 8) { u32 b = (was >> c & 255) * (255 - dark) / 255; b = (b * (255 - t) + (color >> c & 255) * t) / 255; r |= b << c; } o[j * w + i] = r | cover << 24; }
+    free(a);
+}

@@ -84,10 +84,17 @@ void hostInput() {
         else if (!back && r[2] > 0) { float x = (t.report[i].x / 2.f - r[0]) / r[2], y = (t.report[i].y / 2.f - r[1]) / r[3]; if (x >= 0 && x < 1 && y >= 0 && y < 1) { gTouch = true; gTouchX = (u16)(x * 320); gTouchY = (u16)(y * 240); continue; } }
         if (!(m >> back & 1)) continue; int right = t.report[i].x >= 960, bit = 1 << (back * 2 + right); gPad |= right ? 0x8000 : 0x4000; if (!(said & bit)) { said |= bit; say("%s by the %s touch\n", right ? "ZR" : "ZL", back ? "rear" : "front"); }
     }
-    // all on one screen: what the 3DS has only on the glass has a button
-    static u32 last; const u32 down = c.buttons & ~last; last = c.buttons; static u64 until; static u16 x, y; const int state = one ? hudState() : -1; auto press = [&](u16 X, u16 Y) { x = X; y = Y; until = now() + 100000; };
-    if (state == HUD_PLAY) { gPad &= ~8u; if (down & SCE_CTRL_START) press(215, 222); else if (down & SCE_CTRL_UP) press(28, 212); else if (down & SCE_CTRL_DOWN) press(160, 220); else if (down & SCE_CTRL_LEFT) press(28, 120); else if (down & SCE_CTRL_RIGHT) press(28, 28); }
-    else if (state == HUD_ITEMS && hudTab()) { gPad &= ~8u; if (down & SCE_CTRL_START) { if (hudTab() == 1) press(212, 224); else press(112, 224); } }
+    // all on one screen: what the 3DS has only on the glass has a button. L and R go through the menus as in the mod for
+    // Ocarina of Time: the one that is open is left, and the next one touched as soon as the lower screen is as while playing
+    static u32 last; const u32 down = c.buttons & ~last; last = c.buttons; static u64 until, next, end; static u16 x, y; static int goal = -1; const int state = one ? hudState() : -1, page = one ? hudPage() : -1; const u64 t1 = now();
+    static const u16 kAt[4][2] = {{28, 120}, {160, 220}, {105, 222}, {215, 222}}; auto press = [&](u16 X, u16 Y) { x = X; y = Y; until = t1 + 100000; next = t1 + 350000; }; auto go = [&](int g) { goal = g & 3; end = t1 + 3000000; next = 0; };
+    if (state == HUD_PLAY) { gPad &= ~8u; if (down & SCE_CTRL_START) press(215, 222); else if (down & SCE_CTRL_UP) press(28, 28); else if (down & SCE_CTRL_DOWN) press(28, 212); else if (down & SCE_CTRL_LEFT) press(28, 120); else if (down & SCE_CTRL_RIGHT) press(160, 220); }
+    else if (page >= 0) { gPad &= ~0x300u; if (down & SCE_CTRL_LTRIGGER) go(page + 3); else if (down & SCE_CTRL_RTRIGGER) go(page + 1); }
+    if (state == HUD_ITEMS || state == HUD_OTHER) { gPad &= ~4u; if (down & SCE_CTRL_SELECT) gHudHelp = !gHudHelp; }
+    if (goal >= 0) {
+        if (page == goal || t1 > end || state == -1) goal = -1; else if (t1 >= next) { if (state == HUD_PLAY) press(kAt[goal][0], kAt[goal][1]); else if (page >= 2 && goal >= 2) press(goal == 2 ? 112 : 212, 224); else if (page >= 0) next = t1 + 400000; }
+        if (goal >= 0 && page >= 0 && !(page >= 2 && goal >= 2) && next > t1 + 280000) gPad |= 2; // (B, for a moment)
+    }
     if (until > now()) { gTouch = true; gTouchX = x; gTouchY = y; }
 }
 // the GPU's work: a thread of its own does it, in the order it was given, while the program goes on as on the 3DS
@@ -127,6 +134,7 @@ void gpuVblank() {
         GpuTimes g = gGpu; AudioTimes a = gAudio; double s = (t - last) / 1e6, f = g.frames ? g.frames : 1; memset(&gGpu, 0, sizeof gGpu); gGpu.textureKb = g.textureKb; memset(&gAudio, 0, sizeof gAudio); shown = 0;
         say("%6.0f s: %4.1f fps; a frame: game %5.2f ms, picture %5.2f (waits %5.2f); %u draws, %u vertices; textures %u in %u ms, %u KB; shaders %u in %u ms; sound %u frames of %u us, %u voices, %u late, %u gaps\n", t / 1e6, g.frames / s, ((t - last) - (gIdleUs - idle)) / 1000.0 / f, g.busyUs / 1000.0 / f, g.waitUs / 1000.0 / f,
             (u32)(g.draws / f), (u32)(g.vertices / f), g.textures, g.textureUs / 1000, g.textureKb, g.compiled, g.compileUs / 1000, a.frames, a.frames ? a.us / a.frames : 0, a.voices, a.late, a.dry);
+        say("         the picture's parts: finding %.2f ms, vertices %.2f, drawing %.2f; %u draws of %u kept, %u KB\n", g.findUs / 1000.0 / f, g.vertexUs / 1000.0 / f, g.drawUs / 1000.0 / f, (u32)(g.kept / f), (u32)(g.draws / f), g.keptKb);
         last = t; idle = gIdleUs; sceKernelPowerTick(SCE_KERNEL_POWER_TICK_DISABLE_AUTO_SUSPEND);
     }
 }
@@ -145,7 +153,7 @@ int main() {
     scePowerSetArmClockFrequency(444); scePowerSetBusClockFrequency(222); scePowerSetGpuClockFrequency(222); scePowerSetGpuXbarClockFrequency(166);
     sceIoMkdir("ux0:data", 0777); sceIoMkdir(DIR, 0777); for (const char* n : {"/mm3d_log.txt", "/mm3d_out.txt"}) sceIoRemove((std::string(DIR) + n).c_str());
     psvDebugScreenInit(); gLog = sceIoOpen(DIR "/mm3d_log.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0777); freopen(DIR "/mm3d_out.txt", "w", stdout); setvbuf(stdout, nullptr, _IONBF, 0);
-    say("mm3d-vita, test 4\n\n");
+    say("mm3d-vita, test 5\n\n");
     static std::string rom = find(); if (rom.empty()) { say("No game: put your own copy (.3ds or .cci, decrypted) in " DIR "\n"); hostEnd(1); }
     say("game: %s\n", rom.c_str()); gSaves = DIR "/saves";
     if (!memoryInit()) { say("no memory\n"); hostEnd(2); }

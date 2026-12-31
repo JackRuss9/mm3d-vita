@@ -1,6 +1,6 @@
 #pragma once
 #include <cstdint>
-struct GpuTimes { uint32_t frames, draws, vertices, textures, textureUs, textureKb, compiled, compileUs, waitUs, busyUs; }; extern GpuTimes gGpu;
+struct GpuTimes { uint32_t frames, draws, vertices, textures, textureUs, textureKb, compiled, compileUs, waitUs, busyUs, findUs, vertexUs, drawUs, kept, keptKb; }; extern GpuTimes gGpu;
 struct AudioTimes { uint32_t frames, us, voices, late, dry; }; extern AudioTimes gAudio;
 void say(const char* f, ...);
 [[noreturn]] void hostStop();

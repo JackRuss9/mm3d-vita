@@ -16,6 +16,7 @@ static std::unordered_map<u64, Texture> gTextures; static u32 gFrame = 1, gTouch
 struct Touched { u32 at, end, when; }; static std::vector<Touched> gTouched;
 void renderTouched(u32 pa, u32 size) { gTouch++; if (gTouched.size() > 256) gTouched.erase(gTouched.begin(), gTouched.begin() + 128), gTouched[0] = {0, ~0u, gTouch}; if (!gTouched.empty() && gTouched.back().at <= pa && gTouched.back().end >= pa + size) { gTouched.back().when = gTouch; return; } gTouched.push_back({pa, pa + size, gTouch}); }
 static bool touchedSince(u32 at, u32 size, u32 when) { for (size_t i = gTouched.size(); i-- && gTouched[i].when > when;) if (gTouched[i].at < at + size && at < gTouched[i].end) return true; return false; }
+bool renderStill(u32 pa, u32 size, u32& when) { const bool s = when && (when == gTouch || !touchedSince(pa, size, when)); when = gTouch; return s; }
 static const u8 kBits[16] = {32, 24, 16, 16, 16, 16, 16, 8, 8, 8, 4, 4, 4, 8, 0, 0};
 static inline u32 rgba(u32 r, u32 g, u32 b, u32 a) { return r | g << 8 | b << 16 | a << 24; }
 static void etc1(u64 v, const u8* alpha, u32* out, u32 pitch) {
@@ -152,7 +153,10 @@ void rDraw(bool indexed) {
     u32 lo = 0, hi = 0;
     if (indexed) {
         d.indices = physical(base + (r[0x227] & 0x0FFFFFFF)); d.wide = r[0x227] >> 31; if (!d.indices) return; lo = ~0u;
-        if (d.wide) { const u16* x = (const u16*)d.indices; for (u32 i = 0; i < d.count; i++) { u32 v = x[i]; if (v < lo) lo = v; if (v > hi) hi = v; } } else { const u8* x = (const u8*)d.indices; for (u32 i = 0; i < d.count; i++) { u32 v = x[i]; if (v < lo) lo = v; if (v > hi) hi = v; } }
+        // the largest: what was found stays while the program draws it each frame and does not write there
+        struct Span { u32 when, frame, hi; }; static std::unordered_map<u64, Span> spans; d.indicesPa = base + (r[0x227] & 0x0FFFFFFF); if (spans.size() > 8000) spans.clear(); Span& sp = spans[(u64)d.indicesPa << 32 | d.count << 1 | d.wide];
+        const bool still = renderStill(d.indicesPa, d.count << d.wide, sp.when) && sp.frame + 2 >= gFrame; sp.frame = gFrame; if (still) hi = sp.hi;
+        else { if (d.wide) { const u16* x = (const u16*)d.indices; for (u32 i = 0; i < d.count; i++) if (x[i] > hi) hi = x[i]; } else { const u8* x = (const u8*)d.indices; for (u32 i = 0; i < d.count; i++) if (x[i] > hi) hi = x[i]; } sp.hi = hi; }
         lo = 0; // (the indices stay as they are)
     } else { lo = r[0x22A]; hi = lo + d.count - 1; }
     d.vertices = hi - lo + 1;
@@ -168,7 +172,7 @@ void rDraw(bool indexed) {
             off = (off + one - 1) & ~(one - 1); u32 reg = (a < 8 ? r[0x2BB] >> (4 * a) : r[0x2BC] >> (4 * (a - 8))) & 15;
             if (d.attributes < 12) d.attribute[d.attributes++] = {(u8)d.streams, (u8)type, (u8)count, (u8)reg, (u16)off}; off += one * count; any = true;
         }
-        if (any) d.stream[d.streams++] = {at, d.vertices * stride, stride};
+        if (any) d.stream[d.streams++] = {at, d.vertices * stride, stride, base + (r[0x203 + 3 * l] & 0x0FFFFFFF) + lo * stride};
     }
     // textures
     static const u32 kUnit[3] = {0x81, 0x91, 0x99};

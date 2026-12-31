@@ -68,8 +68,15 @@ screen is kept until that screen is complete. All of it is rectangles whose plac
 are among the vertex program's constants, so each one's place is known, and which
 ones there are tells which menu it is. While playing, the rectangles of each piece
 (hearts, items...) are drawn over the finished upper screen, with another viewport;
-the panels behind them are left out. Other menus are drawn whole and put beside
-the upper screen. The buttons that open menus touch the lower screen for the player.
+the panels behind them are left out. A menu fills the height, and what the upper
+screen says of the chosen thing can be put over it. The buttons that open menus touch the lower screen for the player.
+
+## Vertices that stay
+
+Nearly all vertices are where they were in the frame before, and the game tells the
+GPU of each place that it writes. So the second time that something is drawn,
+what was put together for the Vita is kept, and used until the game writes there or
+some frames go by without it. `STILL=1` checks on a PC that this holds.
 
 ## The text in high definition (`src/text.cpp`)
 
