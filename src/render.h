@@ -56,7 +56,7 @@ int devTexture(int old, int w, int h, int levels, const u32* const* rgba);
 int devAlpha(int old, int w, int h, int levels, const u8* tiles, bool four); // the same with only an alpha (of four bits or eight), in the PICA's own order
 void decodeTexture(const u8* p, u32 format, u32 w, u32 h, u32* out);
 int devNative(int old, int w, int h, int levels, const u8* tiles, u32 format); // as the GPU can read it: see nativeMake
-extern bool gTexNative; u32 nativeBits(u32 format); void nativeMake(const u8* tiles, u32 format, u32 w, u32 h, u8* out); // (0: it has to be made of 32 bits)
+extern bool gTexNative; extern u32 gNativeNot; u32 nativeBits(u32 format); void nativeMake(const u8* tiles, u32 format, u32 w, u32 h, u8* out); // (0: it has to be made of 32 bits)
 void devDrop(int texture);                     // it is not needed any more: its number may be given again
 int devFog(int old, const float* v, int n = 129);
 int devTarget(int w, int h);                   // a texture that can be drawn in (its first row is y = 1, and nothing is on its side)

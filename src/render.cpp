@@ -83,7 +83,8 @@ void decodeTexture(const u8* p, u32 format, u32 w, u32 h, u32* out) {
 // Those that the Vita's GPU reads as they are, but for the order: 4 bits a point for ETC1 and 8 or 16 for others, instead of 32. Less to
 // read for the GPU and far less to do when they come. In each tile of 8x8 x and y change places; the tiles go in the same spiral
 bool gTexNative = true;
-u32 nativeBits(u32 f) { static const u8 k[16] = {0, 0, 16, 16, 16, 16, 0, 8, 0, 16, 8, 0, 4, 0, 0, 0}; return k[f & 15]; }
+u32 gNativeNot; // those that the device refused at the start
+u32 nativeBits(u32 f) { static const u8 k[16] = {0, 0, 16, 16, 16, 16, 0, 8, 0, 16, 8, 0, 4, 0, 0, 0}; return gNativeNot >> (f & 15) & 1 ? 0 : k[f & 15]; }
 static u32 spread(u32 v) { v = (v | v << 8) & 0xFF00FF; v = (v | v << 4) & 0xF0F0F0F; v = (v | v << 2) & 0x33333333; return (v | v << 1) & 0x55555555; }
 void nativeMake(const u8* p, u32 format, u32 w, u32 h, u8* out) {
     static u8 turn[64]; if (!turn[1]) for (int i = 0; i < 64; i++) turn[i] = (u8)((i & 0x15) << 1 | (i & 0x2A) >> 1); const u32 m = w < h ? w : h; u32 bits = 0; while ((1u << bits) < m) bits++; const u32 each = nativeBits(format) * 8; u16 t[64]; u8 b[64]; u32 e[8];

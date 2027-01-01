@@ -129,8 +129,9 @@ static Program program(bool vertex, const std::string& body, const Recipe* later
 }
 static u32* gClearData; static SceGxmTexture gClearTex, gBlackTex; void devClearDepth() {} /* (a screen's depth is new in each picture) */ static SceGxmVertexProgram *gShowV, *gClearV; static SceGxmFragmentProgram *gShowF, *gCopyF; static const SceGxmProgramParameter* gShowU;
 
+static const SceGxmTextureFormat kNative[16] = {SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA, SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA, SCE_GXM_TEXTURE_FORMAT_U8U8_RGGG, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U8_1RRR, SCE_GXM_TEXTURE_FORMAT_U8_R000, SCE_GXM_TEXTURE_FORMAT_U8U8_RGGG, SCE_GXM_TEXTURE_FORMAT_U8_1RRR, SCE_GXM_TEXTURE_FORMAT_U8_R000, SCE_GXM_TEXTURE_FORMAT_ETC1_1BGR};
 void gpuInit() {
-    SceGxmInitializeParams i; memset(&i, 0, sizeof i); i.displayQueueMaxPendingCount = 2; i.displayQueueCallback = showCallback; i.displayQueueCallbackDataSize = sizeof(void*); i.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE; CHECK(sceGxmInitialize(&i));
+    SceGxmInitializeParams i; memset(&i, 0, sizeof i); i.displayQueueMaxPendingCount = 2; i.displayQueueCallback = showCallback; i.displayQueueCallbackDataSize = sizeof(void*); i.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE; i.flags = SCE_GXM_INITIALIZE_FLAG_EXTENDED_FORMAT; /* (ETC1 is not taken without it) */ CHECK(sceGxmInitialize(&i));
     SceGxmContextParams c; memset(&c, 0, sizeof c); c.hostMemSize = SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE; c.hostMem = malloc(c.hostMemSize);
     c.vdmRingBufferMemSize = SCE_GXM_DEFAULT_VDM_RING_BUFFER_SIZE; c.vdmRingBufferMem = block("vdm", PLAIN, c.vdmRingBufferMemSize);
     c.vertexRingBufferMemSize = 6 << 20; c.vertexRingBufferMem = block("vertex ring", PLAIN, c.vertexRingBufferMemSize);
@@ -156,8 +157,9 @@ void gpuInit() {
     gRing = (u8*)block("vertices", PLAIN, kRing * 3); gNotes = (volatile u32*)sceGxmGetNotificationRegion();
     if (GAME_SMALLS) momentInit(gSmall = (u8*)block("captures", PLAIN, kSmalls * 480 * 272 * 2), kSmalls); else momentInit(nullptr, 0); for (int i = 0; i < 3; i++) { CHECK(sceGxmTextureInitLinear(&gShownTex[i], gShow[i].data, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, 960, 544, 0)); sceGxmTextureSetMinFilter(&gShownTex[i], SCE_GXM_TEXTURE_FILTER_LINEAR); sceGxmTextureSetMagFilter(&gShownTex[i], SCE_GXM_TEXTURE_FILTER_LINEAR); }
     gKeptAll = sceClibMspaceCreate(block("kept vertices", PLAIN, kKept), kKept);
-    SceKernelFreeMemorySizeInfo m; m.size = sizeof m; sceKernelGetFreeMemorySize(&m); gArenaSize = std::min<u32>((m.size_cdram - (4 << 20)) & ~0x3FFFFu, 80u << 20); gArena = sceClibMspaceCreate(block("textures", CDRAM, gArenaSize), gArenaSize);
+    SceKernelFreeMemorySizeInfo m; m.size = sizeof m; sceKernelGetFreeMemorySize(&m); gArenaSize = std::min<u32>((m.size_cdram - (4 << 20)) & ~0x3FFFFu, 80u << 20); void* gArenaAt = block("textures", CDRAM, gArenaSize); gArena = sceClibMspaceCreate(gArenaAt, gArenaSize);
     say("gpu: textures %u MB; left: %u MB plain, %u MB cdram\n", gArenaSize >> 20, (u32)m.size_user >> 20, ((u32)m.size_cdram - gArenaSize) >> 20);
+    for (u32 f = 2; f < 16; f++) if (nativeBits(f)) { SceGxmTexture t; const int e = sceGxmTextureInitSwizzled(&t, gArenaAt, kNative[f], 64, 64, 4); if (e < 0) { gNativeNot |= 1u << f; say("gpu: it does not take textures of kind %u as they are: %08x\n", f, e); } }
     packOpen(); gLaterLock = sceKernelCreateSema("later", 0, 1, 1, nullptr); gJob.go = sceKernelCreateSema("compile", 0, 0, 1, nullptr); gJob.done = sceKernelCreateSema("compiled", 0, 0, 1, nullptr);
     gCompiler = sceKernelCreateThread("compiler", compilerThread, 0x10000100 + 20, 2 << 20, 0, SCE_KERNEL_CPU_MASK_USER_2, nullptr); sceKernelStartThread(gCompiler, 0, nullptr);
     Program v = program(true, "void main(float4 at, out float4 O_POS : POSITION, out float2 tc : TEXCOORD0) { O_POS = float4(at.xy, 0.5, 1.0); tc = at.zw; }\n"), f = program(false, "uniform sampler2D tex0 : TEXUNIT0;\nfloat4 main(float2 tc : TEXCOORD0) : COLOR0 { return float4(tex2D(tex0, tc).xyz, 1.0); }\n"); if (v.bad || f.bad) hostStop();
@@ -218,6 +220,8 @@ static void* arena(u32 n) {
     if (!p) say("textures: no room for %u KB\n", n >> 10);
     return p;
 }
+// a texture that the GPU does not take is not there: what has it is not drawn. Its words as they were would stop the GPU
+static void refused(Tex& x) { if (!x.data) return; gGone.push_back({x.data, gFrameNo}); gTexBytes -= x.size; x.data = nullptr; x.size = 0; }
 static u32 spread(u32 v) { v = (v | v << 8) & 0xFF00FF; v = (v | v << 4) & 0xF0F0F0F; v = (v | v << 2) & 0x33333333; return (v | v << 1) & 0x55555555; }
 int devTexture(int old, int w, int h, int levels, const u32* const* q) {
     u64 t0 = sceKernelGetProcessTimeWide(); if (old < 0 && !gFreeTex.empty()) { old = gFreeTex.back(); gFreeTex.pop_back(); } if (old < 0) { old = (int)gTex.size(); gTex.push_back(Tex()); gTex[old].data = nullptr; } Tex& x = gTex[old];
@@ -229,7 +233,7 @@ int devTexture(int old, int w, int h, int levels, const u32* const* q) {
         for (u32 y = 0; y < H; y++, s += W) { u32 k = spread(y & (m - 1)) | (H > W ? (y >> bits) << (2 * bits) : 0); for (u32 c = 0; c < W; c++) o[k | row[c]] = s[c]; }
         o += W * H;
     }
-    int e = sceGxmTextureInitSwizzled(&x.t, x.data, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, w, h, levels > 1 ? levels : 0); if (e < 0) say("texture %dx%d %d: %08x\n", w, h, levels, e);
+    int e = sceGxmTextureInitSwizzled(&x.t, x.data, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, w, h, levels > 1 ? levels : 0); if (e < 0) { say("texture %dx%d %d: %08x\n", w, h, levels, e); refused(x); }
     gGpu.textures++; gGpu.textureUs += (u32)(sceKernelGetProcessTimeWide() - t0); gGpu.textureKb = gTexBytes >> 10; return old;
 }
 int devNative(int old, int w, int h, int levels, const u8* p, u32 f) { // as it is, but for the order
@@ -237,8 +241,7 @@ int devNative(int old, int w, int h, int levels, const u8* p, u32 f) { // as it 
     { Tex& x = gTex[old]; if (x.data) { gGone.push_back({x.data, gFrameNo}); gTexBytes -= x.size; x.data = nullptr; } } const u32 bits = nativeBits(f); u32 size = 0; for (int l = 0; l < levels; l++) size += (w >> l) * (h >> l) * bits / 8;
     void* data = arena(size); Tex& x = gTex[old]; x.data = data; x.size = data ? size : 0; if (!data) return old; gTexBytes += size; u8* o = (u8*)data;
     for (int l = 0; l < levels; l++) { const u32 W = w >> l, H = h >> l; nativeMake(p, f, W, H, o); o += W * H * bits / 8; p += W * H * (f == 9 ? 8 : f == 10 ? 4 : bits) / 8; }
-    static const SceGxmTextureFormat k[16] = {SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA, SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA, SCE_GXM_TEXTURE_FORMAT_U8U8_RGGG, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U8_1RRR, SCE_GXM_TEXTURE_FORMAT_U8_R000, SCE_GXM_TEXTURE_FORMAT_U8U8_RGGG, SCE_GXM_TEXTURE_FORMAT_U8_1RRR, SCE_GXM_TEXTURE_FORMAT_U8_R000, SCE_GXM_TEXTURE_FORMAT_ETC1_1BGR};
-    const int e = sceGxmTextureInitSwizzled(&x.t, x.data, k[f & 15], w, h, levels > 1 ? levels : 0); if (e < 0) say("texture (as it is, %u) %dx%d %d: %08x\n", f, w, h, levels, e);
+    const int e = sceGxmTextureInitSwizzled(&x.t, x.data, kNative[f & 15], w, h, levels > 1 ? levels : 0); if (e < 0) { static int said; if (said++ < 20) say("texture (as it is, %u) %dx%d %d: %08x\n", f, w, h, levels, e); refused(x); }
     gGpu.textures++; gGpu.textureUs += (u32)(sceKernelGetProcessTimeWide() - t0); gGpu.textureKb = gTexBytes >> 10; return old;
 }
 int devAlpha(int old, int w, int h, int levels, const u8* p, bool four) { // one byte each. A block of 8x8 is in the same order here but for x and y, which change places
@@ -254,7 +257,7 @@ int devAlpha(int old, int w, int h, int levels, const u8* p, bool four) { // one
             } }
         o += W * H;
     }
-    int e = sceGxmTextureInitSwizzled(&x.t, x.data, SCE_GXM_TEXTURE_FORMAT_U8_R000, w, h, levels > 1 ? levels : 0); if (e < 0) say("texture (alpha) %dx%d %d: %08x\n", w, h, levels, e);
+    int e = sceGxmTextureInitSwizzled(&x.t, x.data, SCE_GXM_TEXTURE_FORMAT_U8_R000, w, h, levels > 1 ? levels : 0); if (e < 0) { say("texture (alpha) %dx%d %d: %08x\n", w, h, levels, e); refused(x); }
     gGpu.textures++; gGpu.textureUs += (u32)(sceKernelGetProcessTimeWide() - t0); gGpu.textureKb = gTexBytes >> 10; return old;
 }
 static u16 half(float f) { u32 v; memcpy(&v, &f, 4); int e = (int)(v >> 23 & 255) - 112; if (e <= 0) return 0; return (u16)((v >> 16 & 0x8000) | e << 10 | (v >> 13 & 0x3FF)); }
