@@ -152,3 +152,4 @@ ADPCM, filters, mixing, delay) is written again and runs on another core.
 - All graphics programs are in `shaders.bin`, which is read whole at the start.
 - ETC1 textures are only taken by GXM with `SCE_GXM_INITIALIZE_FLAG_EXTENDED_FORMAT`. Without it each one failed, its words stayed as they were,
   and the GPU stopped. A format that is refused at the start is now decoded, and a texture that fails is never drawn with.
+- `sceGxmInitialize` refuses any flag: the extended formats need `sceGxmVshInitialize`. If that fails, the program begins without them and decodes ETC1.

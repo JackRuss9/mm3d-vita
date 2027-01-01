@@ -131,7 +131,9 @@ static u32* gClearData; static SceGxmTexture gClearTex, gBlackTex; void devClear
 
 static const SceGxmTextureFormat kNative[16] = {SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U5U5U5U1_RGBA, SCE_GXM_TEXTURE_FORMAT_U5U6U5_RGB, SCE_GXM_TEXTURE_FORMAT_U4U4U4U4_RGBA, SCE_GXM_TEXTURE_FORMAT_U8U8_RGGG, SCE_GXM_TEXTURE_FORMAT_U8U8U8U8_ABGR, SCE_GXM_TEXTURE_FORMAT_U8_1RRR, SCE_GXM_TEXTURE_FORMAT_U8_R000, SCE_GXM_TEXTURE_FORMAT_U8U8_RGGG, SCE_GXM_TEXTURE_FORMAT_U8_1RRR, SCE_GXM_TEXTURE_FORMAT_U8_R000, SCE_GXM_TEXTURE_FORMAT_ETC1_1BGR};
 void gpuInit() {
-    SceGxmInitializeParams i; memset(&i, 0, sizeof i); i.displayQueueMaxPendingCount = 2; i.displayQueueCallback = showCallback; i.displayQueueCallbackDataSize = sizeof(void*); i.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE; i.flags = SCE_GXM_INITIALIZE_FLAG_EXTENDED_FORMAT; /* (ETC1 is not taken without it) */ CHECK(sceGxmInitialize(&i));
+    SceGxmInitializeParams i; memset(&i, 0, sizeof i); i.displayQueueMaxPendingCount = 2; i.displayQueueCallback = showCallback; i.displayQueueCallbackDataSize = sizeof(void*); i.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE; 
+    // (ETC1 is only taken with the extended formats, and those only with this way to begin, as vitaGL does it. If it does not work: without them)
+    i.flags = SCE_GXM_INITIALIZE_FLAG_EXTENDED_FORMAT; if (const int e = sceGxmVshInitialize(&i); e < 0) { say("gpu: no extended formats: %08x\n", e); i.flags = 0; CHECK(sceGxmInitialize(&i)); }
     SceGxmContextParams c; memset(&c, 0, sizeof c); c.hostMemSize = SCE_GXM_MINIMUM_CONTEXT_HOST_MEM_SIZE; c.hostMem = malloc(c.hostMemSize);
     c.vdmRingBufferMemSize = SCE_GXM_DEFAULT_VDM_RING_BUFFER_SIZE; c.vdmRingBufferMem = block("vdm", PLAIN, c.vdmRingBufferMemSize);
     c.vertexRingBufferMemSize = 6 << 20; c.vertexRingBufferMem = block("vertex ring", PLAIN, c.vertexRingBufferMemSize);
@@ -290,9 +292,9 @@ static void meet(bool vertex) { // one that is not in it: kept in a file, for th
     const Recipe& q = recipeNow(vertex); if (gListed.count(q.key)) return; gListed[q.key] = true; std::string l = recipeLine(q) + "\n"; SceUID f = sceIoOpen("ux0:data/" GAME "/" GAME "_new_shaders.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0777); if (f >= 0) { sceIoWrite(f, l.data(), l.size()); sceIoClose(f); }
 }
 static void prepare() {
-    std::vector<Recipe> all; std::unordered_map<u64, bool> names; FILE* f = fopen("app0:shaders.txt", "r"); char b[1024]; Recipe q; int listed = 0; std::string whole = kHead; whole += __DATE__ __TIME__; if (f) { while (fgets(b, sizeof b, f)) whole += b; rewind(f); } const u64 done = keyOf(whole, true); const bool all_ = packHas(done); // (all of this list was made by this very program: nothing to look for)
-    if (f) { while (fgets(b, sizeof b, f)) if (const bool plus = b[0] == '+'; recipeRead(b + plus, q)) { gListed[q.key] = true; listed++; if (all_) continue; const u64 n = keyOf(kHead + textFor(q), q.vertex); if (!names[n]) { names[n] = true; if (!packHas(n)) all.push_back(q); } } fclose(f); }
-    say("shaders: %d in the list, %u different, %u to make now\n", listed, (u32)names.size(), (u32)all.size());
+    std::vector<Recipe> all, after; /* (+: while playing) */ std::unordered_map<u64, bool> names; FILE* f = fopen("app0:shaders.txt", "r"); char b[1024]; Recipe q; int listed = 0; std::string whole = kHead; whole += __DATE__ __TIME__; if (f) { while (fgets(b, sizeof b, f)) whole += b; rewind(f); } const u64 done = keyOf(whole, true); const bool all_ = packHas(done); // (all of this list was made by this very program: nothing to look for)
+    if (f) { while (fgets(b, sizeof b, f)) if (const bool plus = b[0] == '+'; recipeRead(b + plus, q)) { gListed[q.key] = true; listed++; if (all_) continue; const u64 n = keyOf(kHead + textFor(q), q.vertex); if (!names[n]) { names[n] = true; if (!packHas(n)) (plus ? after : all).push_back(q); } } fclose(f); }
+    say("shaders: %d in the list, %u different, %u to make now, %u while playing\n", listed, (u32)names.size(), (u32)all.size(), (u32)after.size());
     u64 t0 = sceKernelGetProcessTimeWide(); u32 i = 0; int k = 0;
     for (; i < all.size(); i++) {
         u32* p = (u32*)gShow[k].data; memset(p, 0, 960 * 544 * 4); u64 t = sceKernelGetProcessTimeWide() - t0; snprintf(b, sizeof b, "PREPARING THE GRAPHICS: %u OF %u", i + 1, (u32)all.size()); menuText(p, 270, 220, 0xFFFFFFFF, b);
@@ -302,8 +304,8 @@ static void prepare() {
         { const std::string x = kHead + textFor(all[i]); compileNow(keyOf(x, all[i].vertex), x, all[i].vertex); }
         SceCtrlData c; if (sceCtrlPeekBufferPositive(0, &c, 1) >= 0 && c.buttons & SCE_CTRL_START) { i++; break; }
     }
-    if (i == all.size() && !all_) { static const u8 none[64] = {}; packPut(done, none, 64); }
-    gLater.assign(all.begin() + i, all.end()); std::reverse(gLater.begin(), gLater.end()); say("shaders: %u made in %u s\n", i, (u32)((sceKernelGetProcessTimeWide() - t0) / 1000000)); gLaterGo = true;
+    if (i == all.size() && after.empty() && !all_) { static const u8 none[64] = {}; packPut(done, none, 64); }
+    gLater.assign(all.begin() + i, all.end()); gLater.insert(gLater.end(), after.begin(), after.end()); std::reverse(gLater.begin(), gLater.end()); say("shaders: %u made in %u s\n", i, (u32)((sceKernelGetProcessTimeWide() - t0) / 1000000)); gLaterGo = true;
 }
 
 // ---- draws

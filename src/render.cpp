@@ -335,7 +335,11 @@ void rDraw(bool indexed, const float* loose, u32 looseN) {
 #endif
     devDraw(d);
 }
-void rFill(const u32* q) { if (!q[1]) { if (q[4] && (q[5] & 0xFFFFFF) == 0xFFFFFF) devClearDepth(); return; } if (!gMain) gMain = q[1] >> 24 == 0x1F ? q[1] - 0x7000000 : q[1]; if (q[1] == gMain || q[1] == gMain + 0x7000000) devClear(q[2]); }
+#ifndef GAME_MAIN_SHOWN
+#define GAME_MAIN_SHOWN 0
+#endif
+void rShown(u32 from, int screen) { if (GAME_MAIN_SHOWN && !screen) gMain = from >> 24 == 0x1F ? from - 0x7000000 : from; } // (a game that does not fill its picture: where the upper screen is shown from)
+void rFill(const u32* q) { if (!q[1]) { if (q[4] && (q[5] & 0xFFFFFF) == 0xFFFFFF) devClearDepth(); return; } if (!GAME_MAIN_SHOWN && !gMain) gMain = q[1] >> 24 == 0x1F ? q[1] - 0x7000000 : q[1]; if (q[1] == gMain || q[1] == gMain + 0x7000000) devClear(q[2]); }
 void rTransfer(const u32* q) { // (addresses are physical) 3: the size of what comes, 4: before it is made smaller, 5: bit 5 in tiles as they are, 24 and 25 half as wide, half as high
     if (!(q[5] & 0x20)) return; u32 from = q[1], to = q[2], w = q[4] & 0xFFFF, h = q[4] >> 16, k = q[5] >> 24 & 3; if (k) w /= 2; if (k == 2) h /= 2;
     if (q[5] >> 8 & 0x77) { static bool said; if (!said) printf("a copy in another format: %x\n", q[5]); said = true; }
