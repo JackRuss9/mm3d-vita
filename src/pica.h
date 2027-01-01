@@ -19,7 +19,7 @@ float picaF20(u32 v);
 float picaF16(u32 v);
 u8* physical(u32 pa);
 // a renderer
-void rDraw(bool indexed);
+void rDraw(bool indexed, const float* loose, u32 vertices); // loose: that many vertices, four numbers for each attribute, or nullptr
 void rFill(const u32* c);
 void rTransfer(const u32* c);
 void rCopy(const u32* c);

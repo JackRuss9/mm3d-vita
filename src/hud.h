@@ -12,5 +12,5 @@ bool hudTouch(float x, float y, u16* tx, u16* ty); // a finger on the picture: w
 enum { HUD_NONE, HUD_PLAY, HUD_ITEMS, HUD_MAP, HUD_TUNE, HUD_BOOK, HUD_OTHER, HUD_TITLE, HUD_OVER }; int hudState();
 int hudPage();                           // of the menus that L and R go through: 0 the gear, 1 the map, 2 the masks, 3 the items; -1 none
 extern int gHudCut[4]; extern bool gHudCutOn; // while something is put: cut there
-void oneScreen(bool on, bool play); void oneHooks(); // the buttons (one.cpp)
+extern bool gMapKey; extern int gBookKey; void oneScreen(bool on, bool play); void oneHooks(); // the buttons (one.cpp)
 extern bool gHudHold; // the picture stays as it is: from a menu to the next one the game shows the place for a moment

@@ -4,6 +4,7 @@
 // On a PC, for looking at the program with no console: no picture; the GPU's work is listed or kept in a file.
 #include "ctr.h"
 #include "hud.h"
+#include "cheats.h"
 bool gHudHelp;
 #include "pica.h"
 #include "dsp.h"
@@ -16,6 +17,7 @@ extern u64 gRead; extern u32 gPad;
 static std::map<u64, std::string> gRecipes; static FILE* gList; static int gScene = -1;
 int devTexture(int old, int, int, int, const u32* const*) { static int n; return old < 0 ? n++ : old; }
 int devAlpha(int old, int w, int h, int l, const u8*, bool) { return devTexture(old, w, h, l, nullptr); }
+int devNative(int old, int w, int h, int l, const u8*, u32) { return devTexture(old, w, h, l, nullptr); }
 void devDrop(int) {}
 int devTarget(int, int) { static int n = 1 << 20; return n++; }
 void devCopy(int, int, float, float) {}
@@ -89,15 +91,15 @@ static void monkey() { // plays, always alike
         r = r * 1103515245 + 12345; gTouch = (r >> 16 & 15) == 0; gTouchX = (r >> 20) % 320; gTouchY = (r >> 12) % 240; }
     if (gFrame % 12 == 6) { gPad = 0; gTouch = false; }
     static const char* keys = getenv("KEYS"); static int from = getenv("KEYSFROM") ? atoi(getenv("KEYSFROM")) : 0; if (keys && gFrame >= from) { gPad = 0; gPadX = gPadY = 0; gTouch = false; for (const char* q = keys; *q;) { char* e; u32 f = (u32)strtoul(q, &e, 10), b = *e == ':' ? (u32)strtoul(e + 1, &e, 16) : 0; if ((u32)gFrame >= f && (u32)gFrame < f + 6) { gPad = b & 0xFFFF; gPadY = b >> 16 & 1 ? 150 : b >> 17 & 1 ? -150 : 0; gPadX = b >> 18 & 1 ? 150 : b >> 19 & 1 ? -150 : 0; } q = *e == ',' ? e + 1 : e; if (*e && *e != ',') break; } } // KEYS=frame:buttons,...
-    if (getenv("ONE")) { bool main = *(u32*)place(0x72F5C4) && *(u32*)place(0x72F5C4) == *(u32*)place(0x656B04); oneScreen(true, main); static bool was; if (was != gHudHold) { was = gHudHold; printf("HOLD %d frame %d\n", was, gFrame); } }
+    if (getenv("ONE")) { bool main = *(u32*)place(0x72F5C4) && *(u32*)place(0x72F5C4) == *(u32*)place(0x656B04); { static int held; if (gPad & 4) { if (++held == 30) gBookKey = 8; } else { if (held && held < 30) gMapKey = true; held = 0; } } oneScreen(true, main); static bool was; if (was != gHudHold) { was = gHudHold; printf("HOLD %d frame %d\n", was, gFrame); } }
     static int second = -1; if (second < 0) second = getenv("CSTICK") ? atoi(getenv("CSTICK")) : 0; if (second) gPadCX = (s16)second; // (the second stick held to one side)
 }
 void gpuSwap(int, const u32*) {}
 static void shut();
 void gpuVblank() {
     shut();
+    { static const char* k = getenv("CHEATS"); if (k) { gCheats.ammo = strchr(k, 'a'); gCheats.health = strchr(k, 'h'); gCheats.jump = strchr(k, 'j'); gCheats.magic = strchr(k, 'm'); gCheats.razor = strchr(k, 'z'); gCheats.rupees = strchr(k, 'r'); gCheats.time = strchr(k, 't'); cheatsApply(); } if (getenv("CLOCK") && gFrame % 200 == 0) printf("CLOCK frame %d: %04x, hearts %x of %x, magic %x, rupees %d, arrows %d\n", gFrame, *(u16*)place(0x7751F8), *(u16*)place(0x775314), *(u16*)place(0x775312), *place(0x775317), *(u16*)place(0x775318), place(0x775390)[1]); }
     if (gLists) { printf("%4d: %u lists %u bytes %016llx read %llu\n", gFrame, gLists, gBytes, (unsigned long long)gHash, (unsigned long long)gRead); fflush(stdout); }
-    { extern u32 gHashed; static u32 sum; sum += gHashed; gHashed = 0; if (gFrame % 100 == 0) { printf("HASHED frame %d: %u KB a frame of the screen\n", gFrame, sum / 102400); sum = 0; } }
     gLists = gBytes = 0; gHash = 0xcbf29ce484222325ull; gFrame++; monkey(); state(); walk();
     static int kept; static const int most = getenv("DUMPS") ? atoi(getenv("DUMPS")) : 2; if (gDump && ++kept == most) { fclose(gDump); gDump = nullptr; kept = 0; } // (a frame is two of these)
     static const int from = getenv("FROM") ? atoi(getenv("FROM")) : 0; if (gDumpAt > 0 && gFrame >= from && gFrame % gDumpAt == 0) { { char n[32]; snprintf(n, sizeof n, "frame%d.bin", gFrame); gDump = fopen(n, "wb"); } fwrite(gLinear.at, 1, gLinear.size, gDump); fwrite(gVram.at, 1, gVram.size, gDump); fwrite(&gPica, 1, sizeof gPica, gDump); }

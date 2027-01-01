@@ -138,3 +138,15 @@ ADPCM, filters, mixing, delay) is written again and runs on another core.
   thread, which no measure in the log explained. Now what has been still for a while is only looked at in part (`lookSame`).
 - A flash is also looked for in the small pictures (`look` in `vita/moment.cpp`): much lighter than before and
   than after, for one to eight pictures. It goes to the log with what is drawn only then, and the best are saved.
+
+## After test 10
+
+- The flash of light was two things. `tools/mktab.py` had taken a word of an index table (0x627DD4) for an address and moved
+  it, so a triangle of one effect went across the picture: four words like it are out of `src/table.inc`. And the
+  console sometimes showed a picture half made, when the upper screen took long (`gpuRefresh`).
+- The cheats (`src/cheats.cpp`) write where the game keeps the save, by the addresses of MM3D-PC and Project Restoration.
+  Time stands still: the hour is put back each frame.
+- The engine (`src/pica`, `render`, `shader`, `vs`, `vita/gxm`, `moment`) is the same in Super Mario 3D Land, Majora's
+  Mask 3D and A Link Between Worlds. `src/game.h` has what differs.
+- Solid things are drawn first, then those with holes, then what is blended; the stencil keeps the order where it matters.
+- All graphics programs are in `shaders.bin`, which is read whole at the start.

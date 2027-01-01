@@ -56,12 +56,17 @@ Opened with **D-pad right + Square**, and kept in `ux0:data/mm3d/settings.txt`.
 
 | Setting | Values | Default |
 | --- | --- | --- |
-| Capture with L and R | off, the picture, the picture and the last second | the last second |
+| Capture with L and R | off, the picture, the picture and the last second | off |
+| Cheat: endless arrows and bombs, endless hearts, endless magic, razor sword stays sharp, rupees always full | off, on (each one) | off |
+| Cheat: fly up | off, on: L and Circle together | off |
+| Cheat: time stands still | off, on: the clock of the three days stops | off |
+| Draw solid things first (faster) | off, on | on |
 | Gyroscope | off, on | on |
 | HD text | off, on | on |
 | Keep vertices (faster) | off, on | on |
 | Language (next start) | Auto (the console's), English, Spanish, French | Auto |
-| Lower screen | small, large, hidden, all on one screen | small |
+| Lower screen | small, large, hidden, all on one screen | all on one screen |
+| Native textures (faster) | off, on | on |
 | Screen | 5:3, 16:9 | 16:9 |
 | Show FPS | off, on | off |
 | Small map (one screen) | off, on | on |
@@ -71,17 +76,18 @@ Opened with **D-pad right + Square**, and kept in `ux0:data/mm3d/settings.txt`.
 
 Placed about as in the SingleScreen mod for Ocarina of Time 3D, but it is this
 project's own code and nothing else is needed. Hearts, magic, rupees, keys, the
-four items and the small map are on the main picture, and the menus fill it.
+four items and the small map are on the main picture, and the menus fill it. With
+Tingle's map in the corner, A and B are between it and the items.
 The front touch works on the items, the menus, and the small map.
 
 | While playing | Opens |
 | --- | --- |
 | START | the items |
-| SELECT | the Bombers' Notebook |
+| SELECT | the map |
+| SELECT, kept down | the Bombers' Notebook |
 | D-pad up | looking around, or the Pictograph Box |
 | D-pad down | the ocarina |
-| D-pad left | the gear |
-| D-pad right | the map |
+| D-pad left, right | what they are in the game (Tatl) |
 
 | In a menu | |
 | --- | --- |
