@@ -153,3 +153,5 @@ ADPCM, filters, mixing, delay) is written again and runs on another core.
 - ETC1 textures are only taken by GXM with `SCE_GXM_INITIALIZE_FLAG_EXTENDED_FORMAT`. Without it each one failed, its words stayed as they were,
   and the GPU stopped. A format that is refused at the start is now decoded, and a texture that fails is never drawn with.
 - `sceGxmInitialize` refuses any flag: the extended formats need `sceGxmVshInitialize`. If that fails, the program begins without them and decodes ETC1.
+- While nobody plays (`*(0x72F5BC)+8` is the title 0x6F7FBC or the files 0x6F79DC) the lower screen is never put over the upper one: in the last pictures of the files it was, a flash.
+- While a message is open, what is at A's place on the upper screen is the sign that it goes on, and it stays where it is.

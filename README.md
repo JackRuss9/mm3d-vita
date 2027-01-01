@@ -47,6 +47,7 @@ that you dump yourself from your own cartridge.
 | **SELECT + right stick** left or right | lower screen small, large, hidden, or all on one screen |
 | Moving the console | aims in first person, as on the 3DS |
 | **D-pad right + Square** | Settings |
+| **D-pad left + Circle** | Cheats |
 
 The name of a new game is written with the Vita's own keyboard.
 
@@ -57,9 +58,6 @@ Opened with **D-pad right + Square**, and kept in `ux0:data/mm3d/settings.txt`.
 | Setting | Values | Default |
 | --- | --- | --- |
 | Capture with L and R | off, the picture, the picture and the last second | off |
-| Cheat: endless arrows and bombs, endless hearts, endless magic, razor sword stays sharp, rupees always full | off, on (each one) | off |
-| Cheat: fly up | off, on: L and Circle together | off |
-| Cheat: time stands still | off, on: the clock of the three days stops | off |
 | Draw solid things first (faster) | off, on | on |
 | Gyroscope | off, on | on |
 | HD text | off, on | on |
@@ -71,6 +69,20 @@ Opened with **D-pad right + Square**, and kept in `ux0:data/mm3d/settings.txt`.
 | Show FPS | off, on | off |
 | Small map (one screen) | off, on | on |
 | ZL and ZR | off, front touch, rear touch, front and rear | rear touch |
+
+## Cheats
+
+Opened with **D-pad left + Circle**, all off at first, kept with the settings.
+
+| Cheat | What it does |
+| --- | --- |
+| Endless arrows and bombs | arrows, bombs, bombchus, sticks, nuts |
+| Endless hearts |  |
+| Endless magic |  |
+| Fly up | L and Circle together |
+| Razor sword stays sharp |  |
+| Rupees, always full | as many as the wallet holds |
+| Time stands still | the clock of the three days stops |
 
 ### All on one screen
 

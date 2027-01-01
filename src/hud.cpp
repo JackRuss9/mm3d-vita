@@ -4,11 +4,11 @@
 #include <cmath>
 #include <unordered_map>
 #include <vector>
-int gHudOn; bool gHudMap = true; int gHudCut[4]; bool gHudCutOn; // what is put is cut there (in 32s: GXM cuts by tiles)
+volatile bool gHudAway; int gHudOn; bool gHudMap = true; int gHudCut[4]; bool gHudCutOn; // what is put is cut there (in 32s: GXM cuts by tiles)
 struct Box { float x, y, w, h; };
 struct Kept { Draw d; float c[96][4], fixed[12][4]; std::vector<u8> data; std::vector<u16> index; std::vector<Box> quad; bool quads, cover; }; // quads: made of rectangles whose places are among the constants; cover: a shade over all of it
 struct List { std::vector<Kept*> all; size_t n = 0; void clear() { n = 0; } Kept& next() { if (n == all.size()) all.push_back(new Kept()); return *all[n++]; } };
-static List gLow, gUp; static bool gDone, gTitle, gGyro, gTwo; /* (B is there too: A is higher then) */ bool gHudPutting, gHudHelp; static volatile int gState, gPage; static std::unordered_map<u64, Recipe> gRecipe; static float gShade, gCursor;
+static List gLow, gUp; static bool gDone, gTitle, gTalk /* somebody speaks: the sign that he goes on is where A is */, gGyro, gTwo; /* (B is there too: A is higher then) */ bool gHudPutting, gHudHelp; static volatile int gState, gPage; static std::unordered_map<u64, Recipe> gRecipe; static float gShade, gCursor;
 int hudPage() { return gHudOn ? gPage : -1; }
 int hudState() { return gHudOn ? gState : HUD_OTHER; }
 // the pieces while playing, about as the mod for one screen of Ocarina of Time has them: which part of the lower screen
@@ -52,8 +52,8 @@ bool hudTake(const Draw& d) {
     if (!gHudOn || gHudPutting || d.off >= 0) return false;
     if (d.target == 1) { if (gDone) { gLow.clear(); gDone = false; } keep(gLow, d); return true; }
     if (!gDone || !squares(d)) return false; bool a = d.count > 0; Box b; // the upper screen: its buttons, A and B with what they do, go between the others and the map; what a menu says is for later
-    for (u32 i = 0; i < d.count && boxOf(d, i, b); i += 6) { if (b.y == 0 && fabsf(b.h - 32) < 1 && fabsf(b.w) > 60) gTitle = true; if (b.y > 170 && fabsf(b.h - 56) < 1 && b.x < 20) gGyro = true; if (b.x < 300 || b.y < 145 || b.y + b.h > 242) a = false; if (b.x > 325 && b.x < 345 && b.y > 190 && b.h > 30) gTwo = true; }
-    if (gState == HUD_PLAY && a && gShade <= .4f) { keep(gUp, d); return true; } if (gState == HUD_ITEMS && gHudHelp) keep(gUp, d); return false;
+    for (u32 i = 0; i < d.count && boxOf(d, i, b); i += 6) { if (b.y == 0 && fabsf(b.h - 32) < 1 && fabsf(b.w) > 60) gTitle = true; if (b.y > 120 && b.h > 30 && b.h < 120 && b.w > 150) gTalk = true; if (b.y > 170 && fabsf(b.h - 56) < 1 && b.x < 20) gGyro = true; if (b.x < 300 || b.y < 145 || b.y + b.h > 242) a = false; if (b.x > 325 && b.x < 345 && b.y > 190 && b.h > 30) gTwo = true; }
+    if (gState == HUD_PLAY && a && !gTalk && gShade <= .4f) { keep(gUp, d); return true; } if (gState == HUD_ITEMS && gHudHelp) keep(gUp, d); return false;
 }
 static void put(const Draw& d) { recipeSet(gRecipe[d.vsKey], gRecipe[d.fsKey]); gHudPutting = true; devDraw(d); gHudPutting = false; }
 // onto the upper screen: of a picture W units wide, sx and sy of our 960x544 for each, from x, y on
@@ -86,7 +86,7 @@ static void cut(int x0, int y0, int x1, int y1) { gHudCutOn = true; gHudCut[0] =
 static bool large() { return gState == HUD_MAP && gHudHelp; }
 static bool area() { for (size_t i = 0; i < gLow.n; i++) if (!gLow.all[i]->quads && !gLow.all[i]->cover) return true; return false; } // (the game has a map of this place to show)
 void hudLower() {
-    if (!gHudOn || gDone) return; gDone = true; gTitle = gGyro = gTwo = false; gUp.clear(); gShade = 0; for (size_t i = 0; i < gLow.n; i++) if (gLow.all[i]->cover && gLow.all[i]->c[8][3] > gShade) gShade = gLow.all[i]->c[8][3];
+    if (!gHudOn || gDone) return; gDone = true; gTitle = gGyro = gTwo = gTalk = false; gUp.clear(); gShade = 0; for (size_t i = 0; i < gLow.n; i++) if (gLow.all[i]->cover && gLow.all[i]->c[8][3] > gShade) gShade = gLow.all[i]->c[8][3];
     int s, page = -1; const bool leave = has(0, 204, 56, 36); const bool gear = has(262, 0, 56, 200);
     if (has(0, 64, 56, 32)) s = HUD_PLAY; else if (leave && (has(264, 0, 56, 56) || gear || has(74, 204, 92, 36) || has(66, 204, 92, 36) || has(154, 204, 92, 36))) s = HUD_ITEMS, page = gear ? 0 : has(66, 204, 100, 36) ? 2 : has(154, 204, 100, 36) ? 3 : -1; else if (leave && has(64, 200, 196, 40)) s = HUD_MAP, page = 1;
     else if (has(200, 56, 86, 96) || has(9, 94, 54, 40)) s = HUD_TUNE; else if (leave && has(24, 73, 272, 132)) s = HUD_BOOK;
@@ -94,7 +94,7 @@ void hudLower() {
     gState = s; gPage = page; gCursor = 0; for (size_t i = 0; i < gLow.n; i++) for (const Box& b : gLow.all[i]->quad) if (b.w > 49 && b.w < 52 && fabsf(b.w - b.h) < .1f && b.x < 230 && b.w != 50 && b.w != 52) gCursor = b.y;
 }
 void hudUpper() {
-    if (!gHudOn || !gDone) return; int s = gState; if (s == HUD_OTHER && !gTitle) gState = s = HUD_OVER;
+    if (!gHudOn || !gDone) return; int s = gState; if (s == HUD_OTHER && !gTitle && !gHudAway) gState = s = HUD_OVER;
     if (s == HUD_BOOK || (s == HUD_OTHER && gHudHelp)) { for (size_t i = 0; i < gLow.n; i++) put(gLow.all[i]->d); return; } // (both screens, side by side)
     if (gShade > .4f) return; ownMake();
     const bool big = large(), map = s == HUD_MAP && !big && area(); if (map) own(PANEL, 768, 368, 384, 224);

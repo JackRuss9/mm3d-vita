@@ -10,6 +10,7 @@ void hudLower(); void hudUpper();        // that screen is complete
 int hudParts(HudPart* p);                // how the picture is put together, at most 4
 bool hudTouch(float x, float y, u16* tx, u16* ty); // a finger on the picture: where it is on the lower screen
 enum { HUD_NONE, HUD_PLAY, HUD_ITEMS, HUD_MAP, HUD_TUNE, HUD_BOOK, HUD_OTHER, HUD_TITLE, HUD_OVER }; int hudState();
+extern volatile bool gHudAway;             // nobody is playing (the files, the title): what the lower screen has is never over the upper one
 int hudPage();                           // of the menus that L and R go through: 0 the gear, 1 the map, 2 the masks, 3 the items; -1 none
 extern int gHudCut[4]; extern bool gHudCutOn; // while something is put: cut there
 extern bool gMapKey; extern int gBookKey; void oneScreen(bool on, bool play); void oneHooks(); // the buttons (one.cpp)

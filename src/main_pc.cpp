@@ -5,7 +5,7 @@
 #include "ctr.h"
 #include "hud.h"
 #include "cheats.h"
-bool gHudHelp;
+bool gHudHelp; volatile bool gHudAway;
 #include "pica.h"
 #include "dsp.h"
 #include <cstdlib>
@@ -91,7 +91,7 @@ static void monkey() { // plays, always alike
         r = r * 1103515245 + 12345; gTouch = (r >> 16 & 15) == 0; gTouchX = (r >> 20) % 320; gTouchY = (r >> 12) % 240; }
     if (gFrame % 12 == 6) { gPad = 0; gTouch = false; }
     static const char* keys = getenv("KEYS"); static int from = getenv("KEYSFROM") ? atoi(getenv("KEYSFROM")) : 0; if (keys && gFrame >= from) { gPad = 0; gPadX = gPadY = 0; gTouch = false; for (const char* q = keys; *q;) { char* e; u32 f = (u32)strtoul(q, &e, 10), b = *e == ':' ? (u32)strtoul(e + 1, &e, 16) : 0; if ((u32)gFrame >= f && (u32)gFrame < f + 6) { gPad = b & 0xFFFF; gPadY = b >> 16 & 1 ? 150 : b >> 17 & 1 ? -150 : 0; gPadX = b >> 18 & 1 ? 150 : b >> 19 & 1 ? -150 : 0; } q = *e == ',' ? e + 1 : e; if (*e && *e != ',') break; } } // KEYS=frame:buttons,...
-    if (getenv("ONE")) { bool main = *(u32*)place(0x72F5C4) && *(u32*)place(0x72F5C4) == *(u32*)place(0x656B04); { static int held; if (gPad & 4) { if (++held == 30) gBookKey = 8; } else { if (held && held < 30) gMapKey = true; held = 0; } } oneScreen(true, main); static bool was; if (was != gHudHold) { was = gHudHold; printf("HOLD %d frame %d\n", was, gFrame); } }
+    if (getenv("ONE")) { bool main = *(u32*)place(0x72F5C4) && *(u32*)place(0x72F5C4) == *(u32*)place(0x656B04); { static int held; if (gPad & 4) { if (++held == 30) gBookKey = 8; } else { if (held && held < 30) gMapKey = true; held = 0; } } oneScreen(true, main); static bool was, aw; if (was != gHudHold) { was = gHudHold; printf("HOLD %d frame %d\n", was, gFrame); } if (aw != gHudAway) { aw = gHudAway; printf("AWAY %d frame %d\n", aw, gFrame); } }
     static int second = -1; if (second < 0) second = getenv("CSTICK") ? atoi(getenv("CSTICK")) : 0; if (second) gPadCX = (s16)second; // (the second stick held to one side)
 }
 void gpuSwap(int, const u32*) {}
